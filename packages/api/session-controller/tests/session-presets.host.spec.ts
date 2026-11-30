@@ -214,7 +214,7 @@ describe('session.create Agent preset identity', () => {
     const real = join(cwd, 'real')
     const link = join(cwd, 'link')
     mkdirSync(real)
-    symlinkSync(real, link)
+    symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir')
     await remote.create({ sessionId: brandString<SessionId>('canonical'), cwd: link })
     // The filesystem canonicalizes with native semantics, which also expands Windows short names.
     expect(ctx.agents.get(brandString<SessionId>('canonical'))?.session.header.cwd).toBe(realpathSync.native(real))
@@ -492,7 +492,7 @@ describe('session.create reuse of a stored blank Session', () => {
     const real = join(base, 'real')
     const link = join(base, 'link')
     mkdirSync(real)
-    symlinkSync(real, link)
+    symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir')
     const { ctx, remote, resumed } = await harness({
       presets: ['standard'],
       stored: new Map([[draft, { header: storedHeader(draft, realpathSync.native(real)), events: [modelSelection(0)] }]]),
