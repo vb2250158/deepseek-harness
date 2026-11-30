@@ -48,7 +48,7 @@ export { buildSessionHeader, needsInheritedSeedMarker, validateSessionLog } from
  */
 export function isConversationActivityEvent(event: SessionEvent): boolean {
   return event.type === 'turn/start'
-    || ('startsConversation' in event.data && event.data.startsConversation === true)
+    || ('startsConversation' in event.data && event.data.startsConversation)
 }
 
 declare module '@deepseek-ai/cordis' {
