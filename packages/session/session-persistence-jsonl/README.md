@@ -9,9 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Clearing history publishes a synced replacement for the current JSONL generation under the Session’s write lease. Earlier format artifacts are retained according to the [migration policy](../../../.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.md).
-
-`dsh-session-persistence-jsonl` stores each session in a current append-only JSONL log and retains immutable historical format generations — checksummed Zstandard frames by default, raw newline-delimited lines when compression is disabled. It serves the current logical `SessionEvent` stream through persistence handles, so format migration, compression, historical decoding, and crash recovery remain storage-internal details. Choose it when consumers need a per-session file on disk; the logs are readable as plain lines when `compression: 'none'` is selected. A root directory is the one required configuration; durability, lazy materialization, [supported historical-format migration](../session-format-catalog/README.md), and torn-tail crash recovery come with the backend.
+Use `dsh-session-persistence-jsonl` to keep one append-only JSONL log per session and retain immutable historical generations. Records use checksummed Zstandard frames by default. Set `compression: 'none'` for plain text. The root directory is the only required setting. Persistence handles expose the current logical `SessionEvent` stream while the backend handles lazy materialization, [supported historical-format migration](../session-format-catalog/README.md), and torn-tail recovery.
 
 ## Table of Contents
 
@@ -83,6 +81,8 @@ Each session gets a session-owned directory under a readable project directory. 
 Session ids are injectively escaped to one safe path segment before use (no traversal, no collision). The normalized cwd keeps the project directory readable for navigation; cwd strings that normalize alike share a project directory while session ids still select distinct session directories. Runtime operations select the numerically highest canonical generation, and format-refusal diagnostics name that absolute path so an operator can find the raw log a build refused to interpret.
 
 ### Durability and crash semantics
+
+Clearing history publishes a synced replacement for the current JSONL generation under the Session’s write lease. Earlier format artifacts are retained according to the [migration policy](../../../.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.md).
 
 A session is materialized lazily: `create(header)` writes nothing and returns the owned write handle, and the handle's first `append` writes and `fsync`s the encoded header and first batch through a no-overwrite publish — so a created-but-never-appended session leaves nothing on disk unless its owner calls `handle.flush()`, which publishes one header frame without an event. Each subsequent batch appends lines or one compressed frame and `fsync`s before the append resolves; a caught write or sync failure rolls the file back to its prior length. Committed events are never rewritten. After a crash, the stored log keeps its interrupted final turn — every record in the committed prefix survives, and the resuming reader appends synthetic closers through its write handle. An incomplete final raw line is discarded. A torn final Zstandard frame contributes only its complete decoded JSONL records; a write handle truncates the torn bytes and durably rewrites those recovered records before its first new batch. Checksum, decompression, or structural failure in a complete committed frame rejects as corruption.
 

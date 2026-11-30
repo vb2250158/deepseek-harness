@@ -9,9 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-清空历史时，后端持有会话写锁，先同步替换文件，再原子发布当前 JSONL 版本。早期格式的文件按[迁移规则](../../../.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.zh.md)保留。
-
-`dsh-session-persistence-jsonl` 把每个会话存为当前的仅追加 JSONL 日志，并保留不可变的历史格式 generation——默认以带校验和的 Zstandard 帧存储，禁用压缩时以换行分隔的原始文本行存储。它通过持久化句柄提供当前逻辑 `SessionEvent` 流，因此格式迁移、压缩、历史解码与崩溃恢复仍是存储内部细节。当消费方需要按会话的磁盘文件时选择它；选择 `compression: 'none'` 后日志可作为纯文本按行读取。根目录是唯一必填配置；持久性、延迟实体化、[受支持的历史格式迁移](../session-format-catalog/README.zh.md)与撕裂尾部崩溃恢复都随后端提供。
+使用 `dsh-session-persistence-jsonl` 为每个会话保存一份仅追加的 JSONL 日志，并保留不可变的历史格式版本。记录默认使用带校验和的 Zstandard 帧。设为 `compression: 'none'` 后可直接读取纯文本。根目录是唯一必填设置。持久化句柄提供当前逻辑 `SessionEvent` 流，由后端处理延迟实体化、[受支持的历史格式迁移](../session-format-catalog/README.zh.md)和损坏尾部恢复。
 
 ## 目录
 
@@ -83,6 +81,8 @@ JSONL fork 创建会把提供的子会话历史复制到子文件，再返回写
 会话 id 在使用前被单射转义为一个安全路径段（无遍历、无冲突）。规范化 cwd 让项目目录保持可读、便于导航；规范化相同的 cwd 字符串共享项目目录，而会话 id 仍选择不同会话目录。运行时操作选择数值最高的规范 generation，格式拒绝诊断会点名该绝对路径，让操作者能找到构建拒绝解读的原始日志。
 
 ### 持久性与崩溃语义
+
+清空历史时，后端持有会话写锁，先同步替换文件，再原子发布当前 JSONL 版本。早期格式的文件按[迁移规则](../../../.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.zh.md)保留。
 
 会话延迟实体化：`create(header)` 不写入任何内容并返回持有的写句柄，句柄的第一次 `append` 通过无覆盖发布写入并 `fsync` 编码后的 header 与第一批——因此已创建但从未 append 的会话不留下任何磁盘内容，除非其所有者调用 `handle.flush()`，以无事件的单个 header 帧发布它。后续每个批次追加行或一个压缩帧，并在 append 完成前 `fsync`；捕获到写入或同步失败时把文件回滚到之前的字节长度。已提交事件绝不重写。崩溃后，已存储日志保留被中断的最终轮次——已提交前缀中的每条记录都保留下来，由执行恢复的读方通过其写句柄追加合成 closer。不完整的最终原始行会被丢弃。撕裂的最终 Zstandard 帧只贡献其中完整解码出的 JSONL 记录；写句柄会截掉撕裂字节，并在第一次新批次之前持久重写这些恢复出的记录。完整已提交帧中的校验和、解压或结构失败以损坏拒绝。
 
