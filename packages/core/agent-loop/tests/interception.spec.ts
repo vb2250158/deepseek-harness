@@ -1,4 +1,4 @@
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -50,7 +50,7 @@ async function harness(adapter: MockAdapter) {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop, { agents: [] })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -536,7 +536,7 @@ describe('agent/pre-step', () => {
   })
 
   it('a throwing pre-step listener reports the driver error and runs adjacent work once', async () => {
-    const adapter = new MockAdapter([textResponse('after')])
+    const adapter = new MockAdapter([textResponse('recovered'), textResponse('after')])
     const ctx = await harness(adapter)
     const agent = await ctx.agentLoop.create(brandString<SessionId>('a1'), { provider: 'mock', model: 'mock' })
 
@@ -563,18 +563,18 @@ describe('agent/pre-step', () => {
     await agent.whenIdle()
     expect(errors).toEqual([expect.objectContaining({ message: 'prompt hook broke' })])
     const log = events(agent)
-    expect(log.filter(e => e.type === 'turn/start')).toHaveLength(2)
-    expect(log.filter(e => e.type === 'turn/end')).toHaveLength(2)
+    expect(log.filter(e => e.type === 'turn/start')).toHaveLength(3)
+    expect(log.filter(e => e.type === 'turn/end')).toHaveLength(3)
     expect(reasons).toEqual([{
       kind: 'error',
       error: { message: 'prompt hook broke', code: 'UNKNOWN' },
-    }, { kind: 'completed' }])
+    }, { kind: 'completed' }, { kind: 'completed' }])
     expect(statuses).toEqual(['running', 'idle', 'running', 'idle'])
-    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(2)
     expect(agent.inbox.nextTurn.map(message => message.content[0]))
       .toEqual([])
-    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('second')
-    expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('first')
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('first')
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('second')
   })
 })
 

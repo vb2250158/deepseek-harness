@@ -10,7 +10,7 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as nativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as nativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { createProcessDeepSeekHarness, validatedSessionEvent } from '../src/api.ts'
@@ -24,14 +24,14 @@ it('ends the failed run at its first idle while projecting pending work as a sep
   const ctx = new Context()
   const trace: HarnessNotification[] = []
   const failures: string[] = []
-  const adapter = new MockAdapter([textResponse('after')])
+  const adapter = new MockAdapter([textResponse('recovered'), textResponse('after')])
   try {
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(nativeToolExecutor)
+    await ctx.plugin(nativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(AgentLoop, { agents: [] })
     ctx.llm.registerAdapter(['mock'], adapter)
@@ -61,9 +61,9 @@ it('ends the failed run at its first idle while projecting pending work as a sep
     await firstIdle
     await agent.whenIdle()
     expect(failures).toEqual(['prompt hook broke'])
-    expect(adapter.requests).toHaveLength(1)
-    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('second')
-    expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('first')
+    expect(adapter.requests).toHaveLength(2)
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('first')
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('second')
     expect(agent.inbox.nextTurn).toHaveLength(0)
     expect(agent.inbox.nextStep).toHaveLength(0)
   } finally {
@@ -119,8 +119,8 @@ it('ends the failed run at its first idle while projecting pending work as a sep
 /** Keep the event fields read by the two SDK projections, preserving seq and turn ordering. */
 function stableEvent(event: SessionEvent): SessionEvent {
   if (event.type === 'assistant/message') return { ...event, time: 0, data: {
-    ...event.data, stream: [], message: { ...event.data.message, id: MessageId('assistant-after') },
+    ...event.data, stream: [], message: { ...event.data.message, id: MessageId(`assistant-${event.seq}`) },
   } }
-  if (event.type === 'user/message') return { ...event, time: 0, data: { ...event.data, id: MessageId('pending-second') } }
+  if (event.type === 'user/message') return { ...event, time: 0, data: { ...event.data, id: MessageId(`user-${event.seq}`) } }
   return { ...event, time: 0 }
 }

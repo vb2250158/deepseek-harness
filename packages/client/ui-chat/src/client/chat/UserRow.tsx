@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react'
 import type {
   FactoryComponentPropsOf, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UserRowInput } from '../contract/slots.ts'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import css from './MessageItem.module.css'

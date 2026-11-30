@@ -3,8 +3,8 @@
   "runEventTypes": ["agent/inbox/spliced", "turn/start", "turn/end"],
   "runReasons": [{"kind": "error", "error": {"message": "prompt hook broke", "code": "UNKNOWN"}}],
   "statuses": ["running", "idle", "running", "idle"],
-  "turns": [1, 2],
-  "reasons": [{"kind": "error", "error": {"message": "prompt hook broke", "code": "UNKNOWN"}}, {"kind": "completed"}],
-  "userTexts": ["second"],
-  "assistantTexts": ["after"]
+  "turns": [1, 2, 3],
+  "reasons": [{"kind": "error", "error": {"message": "prompt hook broke", "code": "UNKNOWN"}}, {"kind": "completed"}, {"kind": "completed"}],
+  "userTexts": ["first", "second"],
+  "assistantTexts": ["recovered", "after"]
 }

@@ -7,7 +7,7 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
 
 async function harness(adapter: MockAdapter) {
@@ -17,7 +17,7 @@ async function harness(adapter: MockAdapter) {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop, { agents: [] })
   ctx.llm.registerAdapter(['source', 'target'], adapter)
@@ -41,7 +41,7 @@ it('shares one effective route with tools, assembly and the header, then restore
       agent.model.select(sourceSelection)
       return { ...selection, provider: 'target', model: destination }
     })
-    const tools = vi.spyOn(ctx.tools, 'resolve')
+    const tools = vi.spyOn(ctx.tools, 'getAll')
     const assemble = ctx.systemPrompt.assemble.bind(ctx.systemPrompt)
     const assembled: Readonly<ModelSelection>[] = []
     vi.spyOn(ctx.systemPrompt, 'assemble').mockImplementation(async (input) => {
@@ -66,7 +66,7 @@ it('shares one effective route with tools, assembly and the header, then restore
     ]
     expect(headers).toEqual(expected)
     expect(assembled).toEqual(expected)
-    expect(tools.mock.calls.map(([input]) => input.modelSelection)).toEqual(expected)
+    expect(tools).toHaveBeenCalledTimes(expected.length)
     expect(adapter.requests).toHaveLength(3)
   } finally { await ctx.fiber.dispose() }
 })
@@ -97,7 +97,7 @@ it('contains routing failure before tools, assembly, user admission or model dis
   const adapter = new MockAdapter([textResponse('unused')])
   const ctx = await harness(adapter)
   try {
-    const tools = vi.spyOn(ctx.tools, 'resolve')
+    const tools = vi.spyOn(ctx.tools, 'getAll')
     const assembly = vi.spyOn(ctx.systemPrompt, 'assemble')
     const admitted: string[] = []
     ctx.on('session/event', (_session, event) => {
@@ -127,7 +127,7 @@ it('does not use a route resolved after its turn was cancelled', async () => {
       if (event.type === 'user/message' || event.type === 'step/start') admitted.push(event.type)
     })
     const started = Promise.withResolvers<true>()
-    const tools = vi.spyOn(ctx.tools, 'resolve')
+    const tools = vi.spyOn(ctx.tools, 'getAll')
     ctx.on('agent/resolve-model', async (_payload, next) => { await next(); started.resolve(true); return route.promise })
     const agent = await ctx.agentLoop.create(SessionId('step-model-route-cancelled'), { provider: 'source', model: 'original' })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'cancelled' }], source: { kind: 'user' } }))

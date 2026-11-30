@@ -1,6 +1,6 @@
 /** Confirmation for clearing a Session's durable messages and context. */
 import { useState } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionClearProps, SessionClearTarget } from '../contract/slots.ts'
 import css from '../rows/WorkspaceBrowser.module.css'
 

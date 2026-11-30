@@ -5,7 +5,7 @@
  * @module @deepseek-ai/dsh-client-ui-goal/client/GoalEditDialog
  */
 
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { GoalEditDialogProps } from './slots.ts'
 import css from './GoalEditDialog.module.css'
 

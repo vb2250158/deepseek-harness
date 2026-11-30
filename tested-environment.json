@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "checkedOn": "2026-11-23",
   "host": {
-    "version": "0.2.3-alpha.2",
+    "version": "0.2.3-alpha.3",
     "repository": "https://github.com/vb2250158/deepseek-harness",
     "source": "Fixed official-source Web export",
     "revisionEvidence": "host.version and candidateVerification describe the current source test target; productionAtLastVerification records the separately verified installation",
