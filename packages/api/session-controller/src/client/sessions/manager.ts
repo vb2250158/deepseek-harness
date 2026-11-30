@@ -13,6 +13,7 @@ import type {
 } from '../../types.ts'
 import { mergeOrderedBaseline } from '../ordered-baseline.ts'
 import { isRemoteFailure } from '@deepseek-ai/dsh-api-gateway/client'
+import type {} from '@deepseek-ai/dsh-api-remote-access/types'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { RemoteError, type RemoteFailure, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionListEntry, TitledSessionSummary } from './lineage.ts'
@@ -123,6 +124,8 @@ export class SessionManager {
    *  is instantiated (list rows read the 'title' key), and an instantiated Session adopts the
    *  same store so history-baseline seeding and frames converge on one row set. */
   private readonly projectionStores = new Map<SessionId, ProjectionValueStore>()
+  /** Previously displayed titles awaiting this generation's observation of each row. */
+  private reconnectingTitles = new Map<SessionId, string>()
   private summaries: SessionSummary[] = []
   private listState: 'idle' | 'loading' | 'error' = 'idle'
   /** Arrival phase; the pending → ready edge fires on the first successful pull (see SessionListPhase). */
@@ -235,6 +238,7 @@ export class SessionManager {
    */
   async dispose(): Promise<void> {
     this.disposed = true
+    this.reconnectingTitles.clear()
     for (const store of this.projectionStores.values()) store.clear()
     const workspaceReads = this.resetWorkspacePages()
     this.listMutations = null
@@ -364,6 +368,7 @@ export class SessionManager {
       })
       const projections = store
       store.subscribeAny(() => {
+        if (projections.get('title') !== undefined) this.reconnectingTitles.delete(sessionId)
         // Newer history or control metadata corrects a resident Session's stale list hint.
         if (projections.values().sessionListMetadata?.blank === false) {
           this.sessions.get(sessionId)?.handleBlank(false)
@@ -496,7 +501,7 @@ export class SessionManager {
         const rows = mutations.reduce(applyMutation, [...result.value.items])
         for (const summary of rows) {
           this.mergeSummary(summary)
-          if (summary.projections !== undefined) this.applyListBlock(summary.sessionId, summary.projections)
+          this.acceptCatalogProjections(summary)
         }
         if (result.value.nextCursor === undefined) this.workspaceCursors.delete(cwd)
         else this.workspaceCursors.set(cwd, result.value.nextCursor)
@@ -536,7 +541,7 @@ export class SessionManager {
         const summary = result.value.items.find(row => row.sessionId === sessionId)
         if (summary === undefined) return false
         this.mergeSummary(summary)
-        if (summary.projections !== undefined) this.applyListBlock(sessionId, summary.projections)
+        this.acceptCatalogProjections(summary)
         return true
       } finally {
         if (this.catalogLookups.get(sessionId)?.controller === controller) this.catalogLookups.delete(sessionId)
@@ -616,20 +621,17 @@ export class SessionManager {
           // (cold titles surface without opening the session). A list block is
           // partial — only the keys its source holds — so an absent key never
           // clears; how the present keys merge depends on the block's kind.
-          for (const s of result.value.items) {
-            if (s.projections !== undefined) this.applyListBlock(s.sessionId, s.projections)
-          }
+          for (const row of result.value.items) this.acceptCatalogProjections(row)
+          if (this.listComplete) this.reconnectingTitles.clear()
           this.notifier.markDirty()
         } else {
-          this.listState = 'error'
-          this.listError = result.error
+          this.recordListFailure(result.error)
           return
         }
       } catch (error) {
         if (!isRemoteFailure(error)) throw error
         if (this.listMutations !== mutations) return
-        this.listState = 'error'
-        this.listError = error
+        this.recordListFailure(error)
       } finally {
         if (this.listMutations === mutations) {
           if (this.listContinuation === null) this.listMutations = null
@@ -639,6 +641,12 @@ export class SessionManager {
       }
     })()
     return this.listInflight
+  }
+
+  private recordListFailure(error: RemoteFailure): void {
+    if (error.code === 'remote-access/denied') this.reconnectingTitles.clear()
+    this.listState = 'error'
+    this.listError = error
   }
 
   /**
@@ -835,8 +843,10 @@ export class SessionManager {
 
   private replaceControlBaseline(baseline: SessionControlBaseline): void {
 
-    for (const [sessionId, block] of Object.entries(baseline.projections)) {
-      const store = this.projectionStore(sessionId as SessionId)
+    for (const [id, block] of Object.entries(baseline.projections)) {
+      const sessionId = id as SessionId
+      this.reconnectingTitles.delete(sessionId)
+      const store = this.projectionStore(sessionId)
       const asOfSeq = sessionSeqCursor(block.asOfSeq)
       store.seed({ ...block, asOfSeq })
     }
@@ -861,6 +871,11 @@ export class SessionManager {
     this.mergeSummary(summary)
     if (!this.disposed && summary.running) this.engagedSessions.add(summary.sessionId)
     this.sessions.get(summary.sessionId)?.handleBlank(this.effectiveBlank(summary))
+    this.acceptCatalogProjections(summary)
+  }
+
+  private acceptCatalogProjections(summary: SessionSummary): void {
+    this.reconnectingTitles.delete(summary.sessionId)
     if (summary.projections !== undefined) this.applyListBlock(summary.sessionId, summary.projections)
   }
 
@@ -893,6 +908,7 @@ export class SessionManager {
    * @param sessionId - removed Session identity.
    */
   handleSessionRemoved(sessionId: SessionId): void {
+    this.reconnectingTitles.delete(sessionId)
     const durableSubagent = this.subagentAddress(sessionId) !== undefined
       || this.summaries.some(summary => summary.sessionId === sessionId && summary.origin === 'subagent')
     this.recordMutation(durableSubagent
@@ -942,13 +958,18 @@ export class SessionManager {
 
   /**
    * Repair one re-established Host-event generation with queryable baselines.
-   * Discard old projection cuts before new queries, including cold Sessions
-   * absent from the process-local control baseline.
+   * Discard old projection cuts before new queries. Previously displayed
+   * titles remain list-only until the new generation observes their rows.
    * Opened Session follow streams resume independently through API Gateway.
    */
   handleConnected(): void {
     for (const { controller } of this.catalogLookups.values()) controller.abort()
     this.catalogLookups.clear()
+    const titles = new Map<SessionId, string>()
+    for (const row of this.getListSnapshot().items) {
+      if (row.title !== undefined) titles.set(row.sessionId, row.title)
+    }
+    this.reconnectingTitles = titles
     for (const store of this.projectionStores.values()) store.clear()
     this.listMutations = null
     this.listContinuation = null
@@ -970,7 +991,8 @@ export class SessionManager {
       // List rows read the generic 'title' projection key (host-computed unit
       // value; there is no dedicated title frame).
       const projectionStore = this.projectionStores.get(summary.sessionId)
-      const title = projectionStore?.get('title')
+      const projectedTitle = projectionStore?.get('title')
+      const title = projectedTitle === undefined ? this.reconnectingTitles.get(summary.sessionId) : projectedTitle
       const projectionValues = projectionStore?.values()
       const metadata = projectionValues?.sessionListMetadata
       return {

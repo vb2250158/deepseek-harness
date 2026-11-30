@@ -678,14 +678,22 @@ describe('list lifecycle', () => {
     expect(items.find(item => item.sessionId === S2)?.title).toBe('Pushed')
   })
 
-  it('discards the previous generation title before accepting its lower-seq replay', async ({ mock, remote }) => {
+  it('shows the previous title only until the catalog responds and accepts lower-seq replay', async ({ mock, remote }) => {
     remote.session.list.mockResolvedValue(ok({ items: [summary(S1)] as never[] }))
     const manager = makeManager(mock, remote)
     try {
       await manager.refreshList()
       manager.handleControlFrame({ type: 'projection', sessionId: S1, changes: [{ key: 'title', val: 'Unflushed' }], seq: 4 })
 
+      const reply = Promise.withResolvers<undefined>()
+      remote.session.list.mockImplementationOnce(async () => {
+        await reply.promise
+        return ok({ items: [summary(S1)] })
+      })
       manager.handleConnected()
+      expect(manager.getListSnapshot().items[0]?.title).toBe('Unflushed')
+      expect(manager.projectionValues(S1)?.title).toBeUndefined()
+      reply.resolve(undefined)
       await manager.refreshList()
       expect(manager.getListSnapshot().items[0]?.title).toBeUndefined()
       manager.handleControlFrame({
@@ -698,6 +706,44 @@ describe('list lifecycle', () => {
     } finally {
       await manager.dispose()
     }
+  })
+
+  it('retires each reconnect title when its row is observed, removed or no longer authorized', async ({ mock, remote }) => {
+    const third = 'fk-third' as SessionId
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    remote.session.list.mockResolvedValueOnce(ok({ items: [summary(S1), summary(S2), summary(third)] }))
+    await manager.refreshList()
+    for (const sessionId of [S1, S2, third]) {
+      manager.handleControlFrame({ type: 'projection', sessionId, changes: [{ key: 'title', val: sessionId }], seq: 4 })
+    }
+
+    remote.session.list.mockResolvedValueOnce(err(new RemoteError('gateway/internal', 'Temporary transport failure', {})))
+    manager.handleConnected()
+    await manager.refreshList()
+    expect(manager.getListSnapshot().items.map(row => row.title)).toEqual([S1, S2, third])
+
+    remote.session.list.mockResolvedValueOnce(ok({ items: [summary(S1)], nextCursor: 'older' }))
+    await manager.refreshList()
+    const titles = () => manager.getListSnapshot().items.map(row => [row.sessionId, row.title])
+    expect(titles()).toEqual([[S1, undefined], [S2, S2], [third, third]])
+    manager.handleSessionRemoved(S2)
+    manager.handleSessionAdded(summary(S2))
+    expect(titles()).toEqual([[S2, undefined], [S1, undefined], [third, third]])
+
+    remote.session.list.mockResolvedValueOnce(ok({ items: [summary(S1), summary(S2)] }))
+    await manager.loadMore()
+    expect(titles().some(([sessionId]) => sessionId === third)).toBe(false)
+    manager.handleSessionAdded(summary(third))
+    expect(titles().find(([sessionId]) => sessionId === third)).toEqual([third, undefined])
+
+    manager.handleControlFrame({ type: 'projection', sessionId: S1, changes: [{ key: 'title', val: 'Before denial' }], seq: 5 })
+    remote.session.list.mockResolvedValueOnce(err(new RemoteError('remote-access/denied', 'Catalog access withdrawn', {
+      action: 'session/list', reason: 'no-allow',
+    })))
+    manager.handleConnected()
+    await manager.refreshList()
+    expect(titles().find(([sessionId]) => sessionId === S1)).toEqual([S1, undefined])
   })
 })
 
