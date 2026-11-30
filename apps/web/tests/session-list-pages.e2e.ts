@@ -82,6 +82,8 @@ describe('web e2e: progressive Session list', () => {
     if (await expand.count() !== 0) await expand.click()
     await expect.poll(() => page.getByText('Paged conversation 0', { exact: true }).count(), { timeout: 10_000 }).toBe(1)
     expect(await page.getByText('Paged conversation 8', { exact: true }).count()).toBe(0)
+    const selectedNew = page.getByRole('treeitem', { name: 'New Session', exact: true, selected: true })
+    await expect.poll(() => selectedNew.count(), { timeout: 10_000 }).toBe(1)
     await compareOrRefreshGolden(join(EXPECTED, 'first-page.expected.md'),
       await captureStableAria(page, '[data-dsh-session-list]', scaffold.workspaceCwd, { normalizeAge: true }), webSnapshotMode())
     await page.getByText('Paged conversation 0', { exact: true }).click()
