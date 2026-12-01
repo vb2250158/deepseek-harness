@@ -509,7 +509,7 @@ describe('Web session model selection', () => {
     })
     expect(agent.model.current()).toEqual(selected.selected)
     expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
-      type: 'model/selection', data: selected.selected,
+      type: 'model/selection', data: selected.selected, seq: selected.asOfSeq,
     })
 
     const unsupported = await remote.selectModel(request({

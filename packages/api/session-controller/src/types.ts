@@ -302,6 +302,8 @@ export interface SessionSelectModelRequest extends ModelSelection {
 /** Accepted model selection after Host resolution. */
 export interface SessionSelectModelValue {
   readonly selected: ModelSelection
+  /** Session log cursor through which the response's selection is current. */
+  readonly asOfSeq: number
 }
 
 /** Session rename request. */

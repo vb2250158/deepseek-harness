@@ -193,6 +193,7 @@ export class SessionCommandController {
         }
         await this.ctx.llm.resolveCallConfig(selected)
         agent.model.select(selected)
+        const asOfSeq = agent.session.seq - 1
         if (saveDefault) {
           void this.ctx.agentDefaultModel.saveSelection(selected).catch((error: unknown) => {
             this.ctx.logger.warn(
@@ -200,7 +201,7 @@ export class SessionCommandController {
             )
           })
         }
-        return { selected: { ...selected } }
+        return { selected: { ...selected }, asOfSeq }
       } catch (error) {
         if (remoteErrorOf(error) !== undefined) throw error
         throw new RemoteError(

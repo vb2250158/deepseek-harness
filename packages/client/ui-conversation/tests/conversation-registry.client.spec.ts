@@ -53,7 +53,7 @@ function fakeSession(): SessionFace {
   const snapshot = createSnapshotStore(sessionSnapshot())
   return {
     sessionId: SESSION_ID,
-    projections: { faceOf: () => createSnapshotStore<unknown>(undefined) },
+    projections: { faceOf: () => createSnapshotStore<unknown>(undefined), seqOf: () => undefined },
     getSnapshot: () => snapshot.getSnapshot(),
     subscribe: listener => snapshot.subscribe(listener),
     beginSubmission: () => ({ requestId: 'test-req' as never, abandon: () => {} }),

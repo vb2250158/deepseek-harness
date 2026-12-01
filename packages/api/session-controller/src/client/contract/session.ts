@@ -9,7 +9,7 @@
  */
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
-import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { SessionId, SessionSeq, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { PromptContentPart, QueueAction, SessionRequestId } from '../../types.ts'
@@ -62,6 +62,12 @@ export interface ProjectionsFace {
    * @returns the key's value face.
    */
   faceOf(key: string): ObservableSnapshot<unknown>
+  /**
+   * Read the Host cursor for the current value on the key's observable face.
+   * @param key - projection key.
+   * @returns the cursor, or undefined for absent or unsequenced cached values.
+   */
+  seqOf(key: string): SessionSeqCursor | undefined
 }
 
 /** Identity plus the behavior verbs features may invoke on a session. */

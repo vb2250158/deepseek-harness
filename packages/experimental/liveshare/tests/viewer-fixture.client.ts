@@ -3453,9 +3453,9 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
           ? {}
           : { reasoningEffort: request.reasoningEffort as ReasoningEffortId },
       }
-      append(request.sessionId, { type: 'model/selection', data: selected })
+      const event = append(request.sessionId, { type: 'model/selection', data: selected })
       modelSelections.set(request.sessionId, selected)
-      return sessionOk({ selected })
+      return sessionOk({ selected, asOfSeq: event.seq })
     },
     prompt: (request) => {
       prompts.push(request)

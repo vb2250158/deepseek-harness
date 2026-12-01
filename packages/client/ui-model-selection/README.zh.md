@@ -75,7 +75,7 @@ composer 菜单中的模型名称和推理等级均使用 400（regular）字重
 
 composer 的 `ModelSelect` 与 `/model` 选项构建器共用[提供方排序](src/client/provider-order.ts)，两个搜索框均在每个提供方内使用共享的[文本搜索](../../util/text-search/README.zh.md)。命令通过 [popupSelect API](../ui-commands/README.zh.md#use-this-package) 提供可选分组；两个入口均使用 `MenuGroup`，并在渲染分组变化时重建其吸顶观察器。命令弹窗撑满 composer 浮层，按钮则保留紧凑菜单。
 
-两个入口共用一份由 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级目录：`/model` popupSelect 贡献项（经 `ctx.commandUi` 注册）与 composer 的具名 `conversation.input.model` 位都经 `session.modelCatalog` 加载会话的可用目录、通过同一个 `ModelDirectory` 实例提交，因此任一入口所做的切换正是另一个入口接下来显示的。目录加载与选择共享一个代次计数器，旧响应不会覆盖新结果。目录把最近一次提交的选择发布为 `pending`，直到它完成或被连接重置作废；连接重置丢弃所有常驻投影，并在显示前重新拉取 Host 恢复的选择。目录按会话惰性解析，随会话作用域一并 dispose（资源释放）；普通 Session 调用 `session.selectModel`，本地可继续子代理携带子 Session id 调用 `subagents.selectModelByUser`，并读取子代理自身的 `modelSelection` 投影。常驻目录共用 Host 模型目录，通过转发的 `llm/adapters-updated`、`llm/models-updated`、`settings/document-updated` 与凭据更新事件刷新。
+composer 与 `/model` 共用 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级 `ModelDirectory`。两个入口都通过 `session.modelCatalog` 加载共享的 Host 模型目录。普通会话通过 `session.selectModel` 提交。本地可继续子会话通过 `subagents.selectModelByUser` 提交，并读取自身的 `modelSelection` 投影。一次性子会话不提供选择入口。目录立即显示提交中的选择。回执含会话日志游标时，目录保留该确认选择，直到投影追上游标。拒绝时恢复最近确认的选择。重连时清除旧连接的待处理提交与回执。目录随会话作用域释放。首次连接或首次挂载普通会话时加载共享目录。转发的 `llm/adapters-updated`、`llm/models-updated`、`settings/document-updated` 和凭据更新事件会刷新目录。
 
 两个入口都订阅 Session control 流上的 `modelSelection` 更新。冷态子代理的选择通过短暂恢复的子级 Agent 记录，因此每个已打开的 Client 都能收到，无需再次请求投影。释放或重连会使待完成的选择失效。
 

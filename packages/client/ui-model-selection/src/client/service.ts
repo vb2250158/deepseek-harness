@@ -88,7 +88,7 @@ export class ModelDirectoryResolver extends Service {
       sessionId,
       () => sessions.subagentAddress(sessionId),
       this.catalog,
-      binding.session.projections.faceOf('modelSelection'),
+      binding.session.projections,
       () => binding.session.getSnapshot().blank,
       (name, attributes) => this.ctx.get('productAnalytics')?.track(name, attributes),
     )

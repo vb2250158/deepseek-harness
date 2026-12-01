@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createScope } from '@deepseek-ai/dsh-api-session-controller/client'
 import { ProjectionValueStore } from '@deepseek-ai/dsh-api-session-controller/src/client/sessions/projection-store.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { SessionSeq } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { RemoteError, TestRemote } from '@deepseek-ai/dsh-client-test-runtime'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent/types'
@@ -79,6 +79,7 @@ async function bench(locale: 'zh' | 'en' = 'zh', connected = true) {
   let lastSelection: SessionSelectModelRequest | SubagentSelectModelRequest | undefined
   const projections = new Map<SessionId, ProjectionValueStore>()
   let seq = 0
+  let publishOnSelection = true
   // Whether the Host advertises available models for the current route.
   let routable = true
   let catalogFailure = false
@@ -115,8 +116,9 @@ async function bench(locale: 'zh' | 'en' = 'zh', connected = true) {
       lastSelection = payload
       const result = await acceptSelection(payload)
       if (!result.ok) return result
-      projections.get(payload.sessionId)!.apply('modelSelection', { lastUsed: null, next: selected }, SessionSeq(seq))
-      return { ok: true as const, value: { selected: result.value.selected } }
+      const asOfSeq = SessionSeq(seq)
+      if (publishOnSelection) projections.get(payload.sessionId)!.apply('modelSelection', { lastUsed: null, next: result.value.selected }, asOfSeq)
+      return { ok: true as const, value: { selected: result.value.selected, asOfSeq } }
     },
   }
   const subagentRemote = {
@@ -124,7 +126,7 @@ async function bench(locale: 'zh' | 'en' = 'zh', connected = true) {
       calls.childSelect += 1
       lastSelection = payload
       const result = await acceptSelection(payload)
-      if (result.ok) projections.get(payload.childSessionId)!.apply('modelSelection', { lastUsed: null, next: selected }, SessionSeq(seq))
+      if (result.ok && publishOnSelection) projections.get(payload.childSessionId)!.apply('modelSelection', { lastUsed: null, next: selected }, SessionSeq(seq))
       return result
     },
   }
@@ -168,6 +170,7 @@ async function bench(locale: 'zh' | 'en' = 'zh', connected = true) {
       getSnapshot: () => { blank: boolean }
       projections: {
         faceOf: ProjectionValueStore['faceOf']
+        seqOf: ProjectionValueStore['seqOf']
       }
     }
     ctx: Context
@@ -196,6 +199,7 @@ async function bench(locale: 'zh' | 'en' = 'zh', connected = true) {
       sessionId: id,
       session: { sessionId: id, getSnapshot: () => ({ blank }), projections: {
         faceOf: (key: string) => projection.faceOf(key),
+        seqOf: (key: string) => projection.seqOf(key),
       } },
       ctx: handle.ctx,
     }
@@ -219,9 +223,12 @@ async function bench(locale: 'zh' | 'en' = 'zh', connected = true) {
       selectionFailure = new RemoteError('session/writer-held', 'writer held', { sessionId: sid('owned') })
     },
     setHostCurrent: (selection: ModelSelection) => { defaultSelection = selection },
-    setProjected: (id: SessionId, value: ModelSelectionProjection) => {
-      projections.get(id)!.apply('modelSelection', value, SessionSeq(++seq))
+    setProjected: (id: SessionId, value: ModelSelectionProjection, eventSeq?: SessionSeqCursor) => {
+      const next = eventSeq ?? SessionSeq(++seq)
+      seq = Math.max(seq, next)
+      projections.get(id)!.apply('modelSelection', value, next)
     },
+    delayProjection: () => { publishOnSelection = false },
     address: (id: SessionId, mode: SubagentAddress['mode'] = 'continuable') => {
       addressed.set(id, { parentSessionId: sid('parent'), childSessionId: id, mode })
     },
@@ -366,6 +373,95 @@ describe('ui-model-selection dual entry', () => {
       model: 'deepseek-v4-pro',
       reasoningEffort: 'high',
     })
+  })
+
+  it('keeps model and effort choices visible while older projections catch up', async () => {
+    const b = await bench()
+    try {
+      const id = sid('s1')
+      b.mint('s1')
+      const seat = b.seat().inject!(id)
+      await b.ctx.modelDirectories.directoryFor(id).load()
+      b.delayProjection()
+      const flash = b.hostCurrent()
+      const pro = { provider: 'deepseek-official', model: 'deepseek-v4-pro' }
+      const max = { ...pro, reasoningEffort: brandString<ReasoningEffortId>('max') }
+
+      const modelChange = seat.select(pro)
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: pro, pending: pro })
+      await modelChange
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: pro, pending: null })
+
+      const effortChange = seat.select(max)
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: max, pending: max })
+      await effortChange
+      b.remote.emit('settings/document-updated', ['llm-deepseek', 1])
+      b.setProjected(id, { lastUsed: flash, next: pro }, SessionSeq(1))
+      await Promise.resolve()
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: max, pending: null, retainedEffort: 'Max' })
+      const options = await b.popup().options(projection('s1'), new AbortController().signal)
+      expect(options.find(option => option.active)?.label).toBe('DeepSeek-V4-Pro')
+
+      b.setProjected(id, { lastUsed: flash, next: max }, SessionSeq(2))
+      await Promise.resolve()
+      expect(seat.directory.getSnapshot().current).toEqual(max)
+      b.setProjected(id, { lastUsed: flash, next: flash }, SessionSeq(3))
+      await Promise.resolve()
+      expect(seat.directory.getSnapshot().current).toEqual(flash)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
+  it('restores the accepted choice when a newer submission is refused before the projection arrives', async () => {
+    const b = await bench()
+    try {
+      const id = sid('s1')
+      b.mint('s1')
+      const seat = b.seat().inject!(id)
+      await b.ctx.modelDirectories.directoryFor(id).load()
+      b.delayProjection()
+      const flash = b.hostCurrent()
+      const pro = { provider: 'deepseek-official', model: 'deepseek-v4-pro' }
+      await seat.select(pro)
+      b.rejectSelection()
+      const refused = seat.select(flash)
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: flash, pending: flash })
+      await expect(refused).resolves.toMatchObject({ ok: false })
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: pro, status: 'error', pending: null })
+
+      b.ctx.emit('connection/reset')
+      await b.ctx.modelDirectories.directoryFor(id).load()
+      expect(seat.directory.getSnapshot().current).toEqual(flash)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
+  it('settles a continuable child through its own projection when its acknowledgment has no cursor', async () => {
+    const b = await bench()
+    try {
+      const id = sid('cursorless-child')
+      b.mint('cursorless-child')
+      b.address(id)
+      const seat = b.seat().inject!(id)
+      await b.ctx.modelDirectories.directoryFor(id).load()
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: null, routable: false })
+      b.delayProjection()
+      const prior = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
+      const pro = { provider: 'deepseek-official', model: 'deepseek-v4-pro' }
+      b.setProjected(id, { lastUsed: null, next: prior }, SessionSeq(1))
+      const selection = seat.select(pro)
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: pro, pending: pro })
+      await selection
+      expect(b.calls).toMatchObject({ select: 0, childSelect: 1 })
+      expect(seat.directory.getSnapshot()).toMatchObject({ current: prior, pending: null })
+      b.setProjected(id, { lastUsed: null, next: pro }, SessionSeq(2))
+      await Promise.resolve()
+      expect(seat.directory.getSnapshot().current).toEqual(pro)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
   })
 
   it.each(['en', 'zh'] as const)('localizes account provider headings in the %s model popup', async (locale) => {

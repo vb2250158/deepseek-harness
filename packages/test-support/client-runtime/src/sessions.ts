@@ -80,6 +80,7 @@ export class FixtureSession implements SessionFace {
         }
         return face
       },
+      seqOf: () => undefined,
       set: (key: string, value: unknown) => {
         values.set(key, value)
         for (const fn of [...(listeners.get(key) ?? [])]) fn()

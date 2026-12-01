@@ -6,7 +6,7 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import type { Browser, Page, Request } from 'playwright'
+import type { Browser, Locator, Page, Request } from 'playwright'
 import { chromium, webkit } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import {
@@ -171,6 +171,23 @@ describe.skipIf(MODE === 'record').each([
     onTestFinished(() => { page.off('request', countSelection) })
     const trigger = page.getByRole('button', { name: /^选择模型/ })
     const menu = page.getByRole('menu')
+    const selectWhileSaving = async (option: Locator, label: string): Promise<void> => {
+      const release = Promise.withResolvers<undefined>()
+      await page.route('**/api/session/selectModel', async (route) => {
+        await release.promise
+        await route.continue()
+      }, { times: 1 })
+      try {
+        await option.click()
+        await expect.poll(() => trigger.getAttribute('aria-label')).toBe(label)
+        expect(await trigger.getAttribute('aria-busy')).toBe('true')
+      } finally {
+        release.resolve(undefined)
+      }
+      await menu.waitFor({ state: 'detached' })
+      expect(await trigger.getAttribute('aria-label')).toBe(label)
+      expect(await trigger.getAttribute('aria-busy')).toBe('false')
+    }
     await trigger.click()
     await page.getByRole('menuitem', { name: /^模型/ }).click()
     const current = page.getByRole('menuitemradio', { name: 'Acme Think', exact: true })
@@ -202,16 +219,16 @@ describe.skipIf(MODE === 'record').each([
 
     await trigger.click()
     await page.getByRole('menuitem', { name: /^模型/ }).click()
-    await target.getByText('Acme Swift', { exact: true }).click()
-    await menu.waitFor({ state: 'detached' })
+    await selectWhileSaving(target.getByText('Acme Swift', { exact: true }),
+      '选择模型，当前 Acme Swift，推理等级 Default')
     expect(selections).toBe(1)
     await expect.poll(() => scaffold.ctx.agentDefaultModel.currentSelection().model, { timeout: 10_000 })
       .toBe('acme-swift')
 
     await trigger.click()
     await page.getByRole('menuitem', { name: /推理等级/ }).click()
-    await page.getByRole('menuitemradio', { name: 'Max', exact: true }).click()
-    await menu.waitFor({ state: 'detached' })
+    await selectWhileSaving(page.getByRole('menuitemradio', { name: 'Max', exact: true }).getByText('Max', { exact: true }),
+      '选择模型，当前 Acme Swift，推理等级 Max')
     expect(selections).toBe(2)
     await expect.poll(() => scaffold.ctx.agentDefaultModel.currentSelection().reasoningEffort, { timeout: 10_000 })
       .toBe('max')

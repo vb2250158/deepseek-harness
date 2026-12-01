@@ -374,8 +374,7 @@ it('opens, pages, navigates and streams into a 240-turn browser history', async 
           })
           const pages: number[] = []
           const initialTurns = await page.locator(TAIL).count()
-          expect(initialTurns).toBeGreaterThan(0)
-          expect(initialTurns).toBeLessThan(HISTORY_TURNS)
+          expect(initialTurns).toBe(4)
           let count = initialTurns
           while (count < HISTORY_TURNS) {
             pages.push(await measureOlderPage(page, count))

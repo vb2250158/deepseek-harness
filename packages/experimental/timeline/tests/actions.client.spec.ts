@@ -44,7 +44,10 @@ function fixture(running = false) {
     sessionId: id,
     getSnapshot: () => snapshot,
     subscribe: () => () => undefined,
-    projections: { faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => undefined }) },
+    projections: {
+      faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => undefined }),
+      seqOf: () => undefined,
+    },
     prompt,
     beginSubmission: vi.fn(),
     readAttachment: vi.fn(),
