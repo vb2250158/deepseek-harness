@@ -945,6 +945,13 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 @Remote('selectModel') selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>
 
 /**
+ * Resume the Session and record its model selection without saving the profile default.
+ * @param request - Session identity and requested model selection.
+ * @returns the normalized selection recorded for the Session.
+ */
+selectSessionModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>
+
+/**
  * Make the default an account model after login when no provider API key is configured.
  * A saved default naming a listed account model is retained with its reasoning effort.
  * @returns after saving the first available model or retaining the existing default.
@@ -1358,15 +1365,16 @@ Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/sess
 
 #### `api-session/removed` — emit
 
-A Session left the live Host registry.
+A Session left the live Host registry or the persisted catalog.
 
 ```ts cordis-catalog
 /**
- * A Session left the live Host registry.
+ * A Session left the live Host registry or the persisted catalog.
  * @mode emit
  * @param sessionId - removed Session identity.
+ * @param deleted - true when the identity also disappeared from persistence.
  */
-'api-session/removed'(sessionId: SessionId): void
+'api-session/removed'(sessionId: SessionId, deleted?: boolean): void
 ```
 
 Types: [SessionId](core.zh.md)

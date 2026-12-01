@@ -415,9 +415,17 @@ abstract searchEvents( request: SessionEventSearchRequest, exec?: SessionSearchE
 /**
  * List the complete logical corpus using live-preferred records.
  * @param signal - optional cancellation for persistence listing.
+ * @param options - request a restart index after authoritative metadata discovery.
  * @returns deterministic newest-first cloned session records.
  */
-listSessions(signal?: AbortSignal): Promise<SessionRecord[]>
+listSessions(signal?: AbortSignal, options?: { readonly saveListIndex?: boolean }): Promise<SessionRecord[]>
+
+/**
+ * Restore the previous disk listing with current live sessions overlaid.
+ * @param signal - optional cancellation for the read.
+ * @returns provisional records, or undefined when discovery is required.
+ */
+readListIndex(signal?: AbortSignal): Promise<SessionRecord[] | undefined>
 
 /**
  * Read and replay-validate one complete logical session log without making it live.

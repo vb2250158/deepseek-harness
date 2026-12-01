@@ -477,6 +477,13 @@ abstract flush(): Promise<void>
 async readMetadata(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionPersistenceMetadata | undefined>
 
 /**
+ * Read the last complete disk listing as a potentially stale startup hint.
+ * @param signal - optional cancellation for the index read.
+ * @returns detached disk metadata, or undefined when no usable index exists.
+ */
+readListIndex?(signal?: AbortSignal): Promise<readonly SessionPersistenceMetadata[] | undefined>
+
+/**
  * List stored headers without opening event logs or taking ownership.
  * Backends may override this snapshot projection to avoid revision work.
  * @param options - optional cancellation forwarded to the backend.

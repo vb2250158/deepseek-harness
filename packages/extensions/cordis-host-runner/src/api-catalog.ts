@@ -3838,6 +3838,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the normalized selection installed for the Session, without waiting for default persistence.',
       },
       {
+        signature: 'selectSessionModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>',
+        description: 'Resume the Session and record its model selection without saving the profile default.',
+        parameters: [{ name: 'request', description: 'Session identity and requested model selection.' }],
+        returns: 'the normalized selection recorded for the Session.',
+      },
+      {
         signature: '@Remote async initializeDefaultModel(): Promise<void>',
         description: 'Make the default an account model after login when no provider API key is configured. A saved default naming a listed account model is retained with its reasoning effort.',
         parameters: [],
@@ -4062,6 +4068,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'detached metadata, or undefined when the session does not exist.',
       },
       {
+        signature: 'readListIndex?(signal?: AbortSignal): Promise<readonly SessionPersistenceMetadata[] | undefined>',
+        description: 'Read the last complete disk listing as a potentially stale startup hint.',
+        parameters: [{ name: 'signal', description: 'optional cancellation for the index read.' }],
+        returns: 'detached disk metadata, or undefined when no usable index exists.',
+      },
+      {
         signature: 'async listMetadata(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceMetadata[]>',
         description: 'List stored headers without opening event logs or taking ownership. Backends may override this snapshot projection to avoid revision work.',
         parameters: [{ name: 'options', description: 'optional cancellation forwarded to the backend.' }],
@@ -4233,10 +4245,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'matching event hits and their target header from one indexed generation.',
       },
       {
-        signature: 'listSessions(signal?: AbortSignal): Promise<SessionRecord[]>',
+        signature: 'listSessions(signal?: AbortSignal, options?: { readonly saveListIndex?: boolean }): Promise<SessionRecord[]>',
         description: 'List the complete logical corpus using live-preferred records.',
-        parameters: [{ name: 'signal', description: 'optional cancellation for persistence listing.' }],
+        parameters: [{ name: 'signal', description: 'optional cancellation for persistence listing.' }, { name: 'options', description: 'request a restart index after authoritative metadata discovery.' }],
         returns: 'deterministic newest-first cloned session records.',
+      },
+      {
+        signature: 'readListIndex(signal?: AbortSignal): Promise<SessionRecord[] | undefined>',
+        description: 'Restore the previous disk listing with current live sessions overlaid.',
+        parameters: [{ name: 'signal', description: 'optional cancellation for the read.' }],
+        returns: 'provisional records, or undefined when discovery is required.',
       },
       {
         signature: 'async readSession(sessionId: SessionId): Promise<SessionLogSnapshot>',
@@ -6233,10 +6251,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'api-session/removed',
     mode: 'emit',
-    signature: '\'api-session/removed\'(sessionId: SessionId): void',
-    summary: 'A Session left the live Host registry.',
-    description: 'A Session left the live Host registry.',
-    parameters: [{ name: 'sessionId', description: 'removed Session identity.' }],
+    signature: '\'api-session/removed\'(sessionId: SessionId, deleted?: boolean): void',
+    summary: 'A Session left the live Host registry or the persisted catalog.',
+    description: 'A Session left the live Host registry or the persisted catalog.',
+    parameters: [{ name: 'sessionId', description: 'removed Session identity.' }, { name: 'deleted', description: 'true when the identity also disappeared from persistence.' }],
   },
   {
     name: 'api-session/status',
@@ -11304,7 +11322,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionPersistenceListOptions',
-    declaration: 'export interface SessionPersistenceListOptions {\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface SessionPersistenceListOptions {\n    readonly saveListIndex?: boolean;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'SessionPersistenceMetadata',

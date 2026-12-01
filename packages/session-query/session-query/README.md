@@ -11,8 +11,6 @@ English | [中文](README.zh.md)
 
 `dsh-session-query` lets application code list, filter, read, and search session history, inspect bounded event context, and trace session or event relationships. Reads prefer live sessions over persisted copies and return detached clones from one consistent observation. Exact reads, filters, and traces work with any supported storage setup; ranked full-text search requires a backend such as `dsh-session-query-sqlite`. Use it when application code needs programmatic access to the history presented to the model.
 
-`readListIndex()` overlays current live sessions on the previous disk metadata listing for provisional startup display. An authoritative `listSessions(signal, { saveListIndex: true })` reconciles the full corpus and refreshes a supported persistence index.
-
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -115,6 +113,8 @@ The decision history lives in the [unified service decision](../../../.agents/no
 ### Session-list metadata
 
 The service registers the `sessionListMetadata` projection for Session blankness and the latest human-authored prompt time when it starts, and its disposal releases that registration; it therefore requires `sessionProjections`. `getListMetadata(session)` reads the projection synchronously for a live or prepared Session. The Session API and optional [listing tools](../tool-session-list/README.md) read it through `ctx.sessionQuery`.
+
+`readListIndex()` overlays current live sessions on the previous disk metadata listing for provisional startup display. An authoritative `listSessions(signal, { saveListIndex: true })` reconciles the full corpus and refreshes a supported persistence index.
 
 ### Observation cache
 
