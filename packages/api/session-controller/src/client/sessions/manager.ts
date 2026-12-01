@@ -133,6 +133,7 @@ export class SessionManager {
   private listComplete = false
   private listError: RemoteFailure | null = null
   private listInflight: Promise<void> | null = null
+  private listInflightFresh = false
   private listContinuation: ListContinuation | null = null
   private workspacePages: Record<string, WorkspaceSessionPage> = {}
   private readonly workspaceCursors = new Map<string, string>()
@@ -446,7 +447,12 @@ export class SessionManager {
    * @returns completion of the shared first-page read.
    */
   refreshList(fresh = false): Promise<void> {
-    if (this.listInflight !== null) return this.listInflight
+    if (this.listInflight !== null) {
+      if (fresh && !this.listInflightFresh) {
+        return this.listInflight.then(() => this.disposed ? undefined : this.refreshList(true))
+      }
+      return this.listInflight
+    }
     void this.resetWorkspacePages()
     this.listContinuation = null
     return this.readListPage(undefined, fresh)
@@ -560,6 +566,7 @@ export class SessionManager {
     const mutations: SessionListMutation[] = continuation?.mutations ?? []
     this.listMutations = mutations
     this.notifier.markDirty()
+    this.listInflightFresh = fresh
     this.listInflight = (async () => {
       try {
         const received = continuation?.received ?? new Map<SessionId, SessionSummary>()
@@ -906,11 +913,12 @@ export class SessionManager {
   /**
    * Apply one Session removal forwarded through `ctx.remote.$on`.
    * @param sessionId - removed Session identity.
+   * @param deleted - whether the persisted record also disappeared.
    */
-  handleSessionRemoved(sessionId: SessionId): void {
+  handleSessionRemoved(sessionId: SessionId, deleted = false): void {
     this.reconnectingTitles.delete(sessionId)
-    const durableSubagent = this.subagentAddress(sessionId) !== undefined
-      || this.summaries.some(summary => summary.sessionId === sessionId && summary.origin === 'subagent')
+    const durableSubagent = !deleted && (this.subagentAddress(sessionId) !== undefined
+      || this.summaries.some(summary => summary.sessionId === sessionId && summary.origin === 'subagent'))
     this.recordMutation(durableSubagent
       ? { kind: 'status', sessionId, running: false, agentAvailable: false }
       : { kind: 'remove', sessionId })

@@ -11,6 +11,8 @@ kind: "package-reference"
 
 通过与后端无关的句柄持久化和恢复连续、仅追加的会话事件日志。每个后端实例内，每个会话只允许一个写入方追加。完成 flush 后，写入的数据才持久化。读取方只收到截至最后一条完整记录的有效数据。可选用随产品交付的 [JSONL 后端](../session-persistence-jsonl/README.zh.md)，让每个会话使用一份压缩日志，也可实现具备相同保证的其他后端。
 
+后端可实现 `readListIndex()`，恢复完整读取 `listMetadata({ saveListIndex: true })` 时保存的临时元数据。普通元数据读取保持权威性。
+
 ## 目录
 
 - [使用本包](#use-this-package)

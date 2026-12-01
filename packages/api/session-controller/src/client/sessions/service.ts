@@ -433,9 +433,10 @@ export class ClientSessions implements ISessions {
   /**
    * Apply one remotely forwarded Session removal.
    * @param sessionId - removed Session identity.
+   * @param deleted - true if the Session also disappeared from persistence.
    */
-  handleSessionRemoved(sessionId: Parameters<SessionManager['handleSessionRemoved']>[0]): void {
-    this.manager.handleSessionRemoved(sessionId)
+  handleSessionRemoved(sessionId: Parameters<SessionManager['handleSessionRemoved']>[0], deleted = false): void {
+    this.manager.handleSessionRemoved(sessionId, deleted)
   }
 
   /**

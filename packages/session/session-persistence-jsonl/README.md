@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Use `dsh-session-persistence-jsonl` to keep one append-only JSONL log per session and retain immutable historical generations. Records use checksummed Zstandard frames by default. Set `compression: 'none'` for plain text. The root directory is the only required setting. Persistence handles expose the current logical `SessionEvent` stream while the backend handles lazy materialization, [supported historical-format migration](../session-format-catalog/README.md), and torn-tail recovery.
 
+An opt-in metadata listing atomically saves a rebuildable disk catalog in `.session-list-index-v1.json` under the configured session root. The startup reader validates the root, encoding, index version, session headers and source generation versions.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

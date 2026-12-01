@@ -3119,6 +3119,30 @@ describe('JsonlSessionPersistence metadata reads', () => {
     await ctx.fiber.dispose()
   })
 
+  it('restores the last disk listing across a restart and rebuilds a malformed index', async () => {
+    const readIndex = () => ctx.sessionPersistence.readListIndex?.()
+    expect(await readIndex()).toBeUndefined()
+    const header = meta('indexed', '/work')
+    const path = generationLogPath(root, header.cwd, header.id, SESSION_FORMAT_VERSION, 'none')
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, JSON.stringify(toHeaderLine(header)) + '\n')
+    const listed = await ctx.sessionPersistence.listMetadata({ saveListIndex: true })
+    expect(listed).toHaveLength(1)
+    await ctx.fiber.dispose()
+    ctx = new Context()
+    await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    await rm(path)
+    expect(await readIndex()).toEqual(listed)
+    const index = join(root, '.session-list-index-v1.json')
+    await writeFile(index, '{')
+    expect(await readIndex()).toBeUndefined()
+    expect(await ctx.sessionPersistence.listMetadata({ saveListIndex: true })).toEqual([])
+    expect(await readIndex()).toEqual([])
+    const envelope = JSON.parse(await readFile(index, 'utf8'))
+    await writeFile(index, JSON.stringify({ ...envelope, rows: [{ header: {}, sourceVersion: 0 }] }))
+    expect(await readIndex()).toBeUndefined()
+  })
+
   it('lists mixed-format headers without snapshot revisions, corpus fingerprints, or event-body reads', async () => {
     const paths = new Set<string>()
     for (const version of [0, 2, 3, SESSION_FORMAT_VERSION]) {

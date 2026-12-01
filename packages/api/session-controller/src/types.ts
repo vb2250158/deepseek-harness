@@ -704,11 +704,12 @@ declare module '@deepseek-ai/cordis' {
      */
     'api-session/added'(summary: SessionSummary): void
     /**
-     * A Session left the live Host registry.
+     * A Session left the live Host registry or the persisted catalog.
      * @mode emit
      * @param sessionId - removed Session identity.
+     * @param deleted - true when the identity also disappeared from persistence.
      */
-    'api-session/removed'(sessionId: SessionId): void
+    'api-session/removed'(sessionId: SessionId, deleted?: boolean): void
     /**
      * One Agent changed running state.
      * @mode emit

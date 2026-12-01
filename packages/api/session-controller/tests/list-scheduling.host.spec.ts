@@ -89,8 +89,10 @@ async function harness(rows: readonly Row[], summaryMs = 8, workSliceMs = 8) {
     return { header: session.header, live: row.phase === 'live', persisted: true }
   })
   const listSessions = vi.fn(async (_signal?: AbortSignal) => records)
+  const readListIndex = vi.fn(async (): Promise<SessionRecord[] | undefined> => undefined)
   class ListingSource extends Service {
     readonly listSessions = listSessions
+    readonly readListIndex = readListIndex
     readonly getListMetadata = () => ({ blank: true, lastPromptAt: null })
     async filterSessions(filters: readonly SessionResultFilter[], signal?: AbortSignal): Promise<SessionRecord[]> {
       signal?.throwIfAborted()
@@ -356,20 +358,67 @@ describe('Session-list pages', () => {
     expect(exact).not.toHaveBeenCalled()
   })
 
-  it.each(['fresh', 'replacement'] as const)('drops an in-flight warmup on %s', async (event) => {
+  it('drops an in-flight warmup on query replacement', async () => {
     const h = await harness([{ id: 'a', phase: 'cold' }], 0)
     const gate = Promise.withResolvers<SessionRecord[]>()
     h.listSessions.mockImplementationOnce(() => gate.promise)
     h.list.warmDiscovery(2000)
     const oldSignal = h.listSessions.mock.calls[0]?.[0]
-    if (event === 'replacement') await h.replaceSource()
+    await h.replaceSource()
     const policy = { ...pagePolicy, listDiscoveryCacheMs: 2000 }
-    expect((await h.list.page({ paged: true, fresh: event === 'fresh' }, policy)).items.map(row => row.sessionId)).toEqual(['a'])
+    expect((await h.list.page({ paged: true }, policy)).items.map(row => row.sessionId)).toEqual(['a'])
     expect(oldSignal?.aborted).toBe(true)
     gate.resolve([])
     await Promise.resolve()
     expect((await h.list.page({ paged: true }, policy)).items.map(row => row.sessionId)).toEqual(['a'])
     expect(h.listSessions).toHaveBeenCalledTimes(2)
+  })
+
+  it('serves indexed rows before the restart scan completes and reconciles a missing row', async () => {
+    const h = await harness([{ id: 'a', phase: 'cold' }], 0)
+    const indexed = await h.listSessions()
+    const gate = Promise.withResolvers<SessionRecord[]>()
+    h.listSessions.mockImplementationOnce(() => gate.promise)
+    vi.spyOn(h.ctx.sessionQuery, 'readListIndex').mockResolvedValueOnce(indexed)
+    h.list.warmDiscovery(2000)
+    const policy = { ...pagePolicy, listDiscoveryCacheMs: 2000 }
+    expect((await h.list.page({ paged: true }, policy)).items.map(row => row.sessionId)).toEqual(['a'])
+    const fresh = h.list.page({ paged: true, fresh: true }, policy)
+    gate.resolve([])
+    expect((await fresh).items).toEqual([])
+  })
+
+  it('serves stale pages during one shared reconciliation and lets explicit refresh join it', async () => {
+    const h = await harness([{ id: 'a', phase: 'cold' }], 0)
+    const policy = { ...pagePolicy, listDiscoveryCacheMs: 100 }
+    await h.list.page({ paged: true }, policy)
+    h.clock.now += 101
+    const removed = vi.fn()
+    h.ctx.on('api-session/removed', removed)
+    const gate = Promise.withResolvers<SessionRecord[]>()
+    h.listSessions.mockImplementationOnce(() => gate.promise)
+    const pages = await Promise.all(Array.from({ length: 3 }, () => h.list.page({ paged: true }, policy)))
+    expect(pages.map(page => page.items.length)).toEqual([1, 1, 1])
+    const fresh = h.list.page({ paged: true, fresh: true }, policy)
+    gate.resolve([])
+    expect((await fresh).items).toEqual([])
+    expect(removed).toHaveBeenCalledWith('a', true)
+    expect(h.listSessions).toHaveBeenCalledTimes(2)
+  })
+
+  it('filters revoked access immediately while an expired discovery is being checked', async () => {
+    const h = await harness(['a', 'b'].map(id => ({ id, phase: 'cold' as const })), 0)
+    const policy = { ...pagePolicy, listDiscoveryCacheMs: 100, listInitialPerWorkspace: 10 }
+    expect((await h.list.page({ paged: true }, policy)).items).toHaveLength(2)
+    const gate = Promise.withResolvers<SessionRecord[]>()
+    h.listSessions.mockImplementationOnce(() => gate.promise)
+    h.clock.now += 101
+    vi.spyOn(h.ctx.remoteAccess, 'allows').mockImplementation(resource => resource.kind !== 'session' || resource.id !== 'a')
+    try {
+      expect((await h.list.page({ paged: true }, policy)).items.map(item => item.sessionId)).toEqual(['b'])
+    } finally {
+      gate.resolve([])
+    }
   })
 
   it('retains discovery when a live summary changes during simultaneous first-page requests', async () => {
@@ -405,14 +454,14 @@ describe('Session-list pages', () => {
     expect(exact).toHaveBeenCalledWith([{ kind: 'id', values: ['a'] }], undefined)
   })
 
-  it('withdraws retained discovery when an explicit fresh read fails', async () => {
+  it('retains the last usable discovery when an explicit fresh read fails', async () => {
     const h = await harness([{ id: 'a', phase: 'cold' }], 0)
     const policy = { ...pagePolicy, listDiscoveryCacheMs: 100 }
     await h.list.page({ paged: true }, policy)
     h.listSessions.mockRejectedValueOnce(new Error('disk offline'))
     await expect(h.list.page({ paged: true, fresh: true }, policy)).rejects.toThrow('disk offline')
     await h.list.page({ paged: true }, policy)
-    expect(h.listSessions).toHaveBeenCalledTimes(3)
+    expect(h.listSessions).toHaveBeenCalledTimes(2)
   })
 
   it('pages one workspace independently and rejects another workspace cursor', async () => {

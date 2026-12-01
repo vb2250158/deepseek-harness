@@ -14,7 +14,7 @@ import {
   sessionFormatCatalog,
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
-import { open, mkdir, readdir, realpath, link, rename, rm, stat, truncate } from 'node:fs/promises'
+import { open, mkdir, readFile, writeFile, readdir, realpath, link, rename, rm, stat, truncate } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
@@ -37,7 +37,7 @@ import {
 import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState } from './storage.ts'
 import { SessionWriteLease } from './lease.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { SESSION_FORMAT_VERSION, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionLogOffset, validateRestoredSessionHeader } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionId, SessionHeader, SessionOrigin, SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session'
 import {
   assertNoRetiredHeaderFields, encodeSegment, eventLines, generationLogFilename, generationLogPath, logPath, logSuffix,
@@ -59,6 +59,10 @@ import {
   type JsonlPhysicalIdentity,
   type PreparedJsonlMigration,
 } from './generation.ts'
+
+function isIndexObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
 /** Logical JSONL history retained until its destination commits under write ownership. */
 interface LegacySessionSnapshot {
@@ -337,6 +341,8 @@ function waitWithAbort<T>(operation: Promise<T>, signal?: AbortSignal): Promise<
  * flush, and never existed if the process crashes before that.
  */
 export class JsonlSessionPersistence extends SessionPersistence {
+  private indexScan = 0
+  private indexWrite: Promise<void> = Promise.resolve()
   private root: string
   private compression: JsonlCompression
   /**
@@ -789,6 +795,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     const signal = options?.signal
     signal?.throwIfAborted()
     const pending = [...this.tracker.pendingEntries()]
+    const scan = options?.saveListIndex ? ++this.indexScan : undefined
     const artifacts = await this.listArtifacts(signal, LIST_METADATA_PRIORITY)
     const listed = new Set<SessionId>()
     const metadata: SessionPersistenceMetadata[] = []
@@ -796,11 +803,59 @@ export class JsonlSessionPersistence extends SessionPersistence {
       listed.add(artifact.header.id)
       metadata.push({ header: artifact.header, formatStatus: artifact.formatStatus })
     }
+    if (scan !== undefined && scan === this.indexScan) {
+      const rows = artifacts.map(({ header, sourceVersion }) => ({ header, sourceVersion }))
+      this.indexWrite = this.indexWrite.then(async () => {
+        if (scan !== this.indexScan || signal?.aborted) return
+        await this.writeListIndex(rows)
+      })
+      await this.indexWrite
+    }
     for (const [id, entry] of pending) {
       if (!listed.has(id)) metadata.push({ header: { ...entry.header } })
     }
     signal?.throwIfAborted()
     return metadata
+  }
+
+  /** Read the optional JSONL startup index under this backend's configured root. */
+  override async readListIndex(signal?: AbortSignal): Promise<SessionPersistenceMetadata[] | undefined> {
+    signal?.throwIfAborted()
+    try {
+      const raw = await readFile(join(this.root, '.session-list-index-v1.json'), { encoding: 'utf8', signal })
+      const data: unknown = JSON.parse(raw)
+      if (!isIndexObject(data) || data.version !== 1 || data.root !== this.root
+        || data.compression !== this.compression || !Array.isArray(data.rows)) return undefined
+      const ids = new Set<string>()
+      const metadata: SessionPersistenceMetadata[] = []
+      for (const row of data.rows as unknown[]) {
+        if (!isIndexObject(row) || !isIndexObject(row.header) || typeof row.header.id !== 'string'
+          || typeof row.sourceVersion !== 'number' || !Number.isSafeInteger(row.sourceVersion)
+          || row.sourceVersion < 0 || row.sourceVersion > SESSION_FORMAT_VERSION || ids.has(row.header.id)) return undefined
+        const header = validateRestoredSessionHeader(brandString<SessionId>(row.header.id), row.header)
+        ids.add(header.id)
+        metadata.push({ header, formatStatus: row.sourceVersion === SESSION_FORMAT_VERSION ? 'current' : 'migration-required' })
+      }
+      return metadata
+    } catch (error: unknown) {
+      signal?.throwIfAborted()
+      if (!isENOENT(error)) this.ctx.logger.warn('Session list index unreadable; rebuilding from disk', error)
+      return undefined
+    }
+  }
+
+  private async writeListIndex(rows: readonly { header: SessionHeader; sourceVersion: number }[]): Promise<void> {
+    const path = join(this.root, '.session-list-index-v1.json')
+    const staging = path + '.' + randomBytes(12).toString('hex') + '.tmp'
+    try {
+      await writeFile(staging, JSON.stringify({ version: 1, root: this.root, compression: this.compression, rows }), {
+        flag: 'wx', mode: 0o600,
+      })
+      await rename(staging, path)
+    } catch (error: unknown) {
+      if (!isENOENT(error)) this.ctx.logger.warn('Could not save session list startup index', error)
+      await rm(staging, { force: true }).catch((cleanup: unknown) => this.ctx.logger.warn('Could not remove index staging file', cleanup))
+    }
   }
 
   // --- handle-facing storage internals (package-private via the handle class below) ---

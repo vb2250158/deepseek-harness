@@ -189,10 +189,20 @@ export abstract class SessionQueryEngine extends Service {
   /**
    * List the complete logical corpus using live-preferred records.
    * @param signal - optional cancellation for persistence listing.
+   * @param options - request a restart index after authoritative metadata discovery.
    * @returns deterministic newest-first cloned session records.
    */
-  listSessions(signal?: AbortSignal): Promise<SessionRecord[]> {
-    return this._corpus.listSessions(signal)
+  listSessions(signal?: AbortSignal, options?: { readonly saveListIndex?: boolean }): Promise<SessionRecord[]> {
+    return this._corpus.listSessions(signal, options)
+  }
+
+  /**
+   * Restore the previous disk listing with current live sessions overlaid.
+   * @param signal - optional cancellation for the read.
+   * @returns provisional records, or undefined when discovery is required.
+   */
+  readListIndex(signal?: AbortSignal): Promise<SessionRecord[] | undefined> {
+    return this._corpus.readListIndex(signal)
   }
 
   /**

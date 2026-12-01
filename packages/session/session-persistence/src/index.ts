@@ -177,6 +177,8 @@ export interface SessionPersistenceStatOptions {
 
 /** Options for {@link SessionPersistence.list}. */
 export interface SessionPersistenceListOptions {
+  /** Save this successful full listing as a rebuildable startup hint when supported. */
+  readonly saveListIndex?: boolean
   /** Optional cancellation for backend listing work. */
   readonly signal?: AbortSignal
 }
@@ -281,6 +283,13 @@ export abstract class SessionPersistence extends Service {
       ...(snapshot.formatStatus === undefined ? {} : { formatStatus: snapshot.formatStatus }),
     }
   }
+
+  /**
+   * Read the last complete disk listing as a potentially stale startup hint.
+   * @param signal - optional cancellation for the index read.
+   * @returns detached disk metadata, or undefined when no usable index exists.
+   */
+  readListIndex?(signal?: AbortSignal): Promise<readonly SessionPersistenceMetadata[] | undefined>
 
   /**
    * List stored headers without opening event logs or taking ownership.

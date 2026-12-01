@@ -11,6 +11,8 @@ kind: "package-reference"
 
 `dsh-session-query` 让应用代码可以列出、过滤、读取和搜索会话历史，检查带边界的事件上下文，并追踪会话或事件关系。读取优先使用实时会话而非持久化副本，并返回来自同一次一致观察的脱离存储克隆。精确读取、过滤与追踪可用于任何受支持的存储设置；带排名的全文搜索需要 `dsh-session-query-sqlite` 等后端。当应用代码需要以编程方式访问呈现给模型的历史时，请使用本包。
 
+`readListIndex()` 将当前驻留会话叠加到上次保存在磁盘的元数据列表，供启动时临时显示。权威读取 `listSessions(signal, { saveListIndex: true })` 会对账整个会话语料，并刷新持久化后端支持的索引。
+
 ## 目录
 
 - [使用本包](#use-this-package)

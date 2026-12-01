@@ -11,6 +11,8 @@ kind: "package-reference"
 
 使用 `dsh-session-persistence-jsonl` 为每个会话保存一份仅追加的 JSONL 日志，并保留不可变的历史格式版本。记录默认使用带校验和的 Zstandard 帧。设为 `compression: 'none'` 后可直接读取纯文本。根目录是唯一必填设置。持久化句柄提供当前逻辑 `SessionEvent` 流，由后端处理延迟实体化、[受支持的历史格式迁移](../session-format-catalog/README.zh.md)和损坏尾部恢复。
 
+启用元数据列表索引后，后端将可重建的目录原子写入会话根目录下的 `.session-list-index-v1.json`。启动读取会校验根目录、编码、索引版本、会话头部和源日志世代版本。
+
 ## 目录
 
 - [使用本包](#use-this-package)

@@ -58,13 +58,30 @@ export class SessionCorpus {
   /**
    * List the complete logical corpus with live precedence and cloned headers.
    * @param signal - optional cancellation for persistence listing.
+   * @param options - request a restart index after authoritative metadata discovery.
    * @returns records in deterministic newest-first order.
    */
-  async listSessions(signal?: AbortSignal): Promise<SessionRecord[]> {
+  async listSessions(signal?: AbortSignal, options?: { readonly saveListIndex?: boolean }): Promise<SessionRecord[]> {
     signal?.throwIfAborted()
     const persistence = this._persistence
-    const persisted = persistence === undefined ? [] : await listPersistedMetadata(persistence, signal)
+    const persisted = persistence === undefined ? [] : await listPersistedMetadata(persistence, signal, options?.saveListIndex)
     signal?.throwIfAborted()
+    return this.mergeMetadata(persisted, false)
+  }
+
+  /**
+   * Overlay current live headers on a rebuildable, possibly stale disk snapshot.
+   * @param signal - optional cancellation for the read.
+   * @returns provisional records, or undefined when the backend has no index.
+   */
+  async readListIndex(signal?: AbortSignal): Promise<SessionRecord[] | undefined> {
+    signal?.throwIfAborted()
+    const persisted = await this._persistence?.readListIndex?.(signal)
+    signal?.throwIfAborted()
+    return persisted === undefined ? undefined : this.mergeMetadata(persisted, true)
+  }
+
+  private mergeMetadata(persisted: readonly SessionPersistenceMetadata[], provisional: boolean): SessionRecord[] {
     const records = new Map<SessionId, SessionRecord>()
     for (const { header, formatStatus } of persisted) {
       records.set(header.id, {
@@ -76,7 +93,7 @@ export class SessionCorpus {
     }
     for (const session of this._ctx.sessions.list()) {
       const durable = records.get(session.id)
-      if (durable !== undefined) assertSessionHeadersCompatible(session.header, durable.header)
+      if (!provisional && durable !== undefined) assertSessionHeadersCompatible(session.header, durable.header)
       records.set(session.id, {
         header: structuredClone(session.header),
         live: true,
@@ -309,9 +326,12 @@ function orderedResults<Value>(
 async function listPersistedMetadata(
   persistence: SessionPersistence,
   signal?: AbortSignal,
+  saveListIndex?: boolean,
 ): Promise<readonly SessionPersistenceMetadata[]> {
   try {
-    return await persistence.listMetadata(signal === undefined ? undefined : { signal })
+    return await persistence.listMetadata(saveListIndex
+      ? { saveListIndex, ...(signal === undefined ? {} : { signal }) }
+      : signal === undefined ? undefined : { signal })
   } catch (error: unknown) {
     if (signal?.aborted) signal.throwIfAborted()
     throw new SessionQueryError(

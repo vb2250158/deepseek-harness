@@ -1,6 +1,7 @@
 /** Cold-safe Session list and search projection. */
 
 import { performance } from 'node:perf_hooks'
+import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { scheduler } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
@@ -77,7 +78,8 @@ export class ApiSessionList {
   } | undefined
   private pendingChanges: Set<SessionId> | undefined
   private changeSequence = 0
-  private warmup: { controller: AbortController; done: Promise<void> } | undefined
+  private scan: { controller: AbortController; done: Promise<readonly SessionRecord[]> } | undefined
+  private seed: Promise<void> | undefined
 
   /**
    * @param ctx - Host context carrying Session, query, persistence, and projection services.
@@ -86,7 +88,7 @@ export class ApiSessionList {
    */
   constructor(private readonly ctx: Context, private readonly workSliceMs: number, private readonly pageSize: number) {
     const reset = (): void => {
-      this.cancelWarmup()
+      this.cancelScan()
       this.catalogs.clear()
       this.discovery = undefined
       this.pendingChanges = undefined
@@ -96,10 +98,10 @@ export class ApiSessionList {
       this.changeSequence++
       if (this.pendingChanges && !this.markChanged(this.pendingChanges, session.id)) {
         this.pendingChanges = undefined
-        this.cancelWarmup()
+        this.cancelScan()
       }
       const cached = this.discovery
-      if (cached && (cached.expiresAt <= performance.now() || !this.markChanged(cached.changedIds, session.id))) {
+      if (cached && !this.markChanged(cached.changedIds, session.id)) {
         this.discovery = undefined
       }
     }
@@ -138,24 +140,56 @@ export class ApiSessionList {
     return true
   }
 
-  private cancelWarmup(): void {
-    this.warmup?.controller.abort()
-    this.warmup = undefined
+  private cancelScan(): void {
+    this.scan?.controller.abort()
+    this.scan = undefined
+    this.seed = undefined
+  }
+
+  private sharedScan(cacheMs: number): NonNullable<ApiSessionList['scan']> {
+    if (this.scan) return this.scan
+    const controller = new AbortController()
+    const done = this.readDiscovery(cacheMs, controller.signal).finally(() => {
+      if (this.scan?.controller === controller) this.scan = undefined
+    })
+    this.scan = { controller, done }
+    // Background refreshes may have no waiting caller.
+    void done.catch((error: unknown) => {
+      if (!controller.signal.aborted) this.ctx.logger.warn('Session catalog reconciliation failed', error)
+    })
+    return this.scan
+  }
+
+  private async waitFor<T>(read: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return read
+    signal.throwIfAborted()
+    const aborted = Promise.withResolvers<never>()
+    const cancel = (): void => { aborted.reject(signal.reason) }
+    signal.addEventListener('abort', cancel, { once: true })
+    try { return await Promise.race([read, aborted.promise]) }
+    finally { signal.removeEventListener('abort', cancel) }
   }
 
   /**
-   * Start a metadata-only catalog read while the Host finishes loading its plugins.
+   * Restore indexed headers for first paint while one authoritative scan checks the source.
    * @param cacheMs - completed discovery lifetime, zero disables the startup read.
    */
   warmDiscovery(cacheMs: number): void {
-    if (cacheMs === 0 || this.warmup) return
-    const controller = new AbortController()
-    const done = this.readDiscovery(cacheMs, controller.signal).then(() => undefined).catch((error: unknown) => {
-      if (!controller.signal.aborted) this.ctx.logger.warn('Session list prefetch failed', error)
+    if (!cacheMs || this.scan) return
+    const scan = this.sharedScan(cacheMs)
+    const source = this.ctx.sessionQuery
+    const changes = this.pendingChanges
+    if (!source.readListIndex || !changes) return
+    const seed = source.readListIndex(scan.controller.signal).then((records) => {
+      if (records && !this.discovery && this.scan === scan && this.pendingChanges === changes) {
+        this.discovery = { records, expiresAt: -Infinity, changedIds: new Set(changes) }
+      }
+    }).catch((error: unknown) => {
+      if (!scan.controller.signal.aborted) this.ctx.logger.warn('Session catalog index restore failed', error)
     }).finally(() => {
-      if (this.warmup?.controller === controller) this.warmup = undefined
+      if (this.seed === seed) this.seed = undefined
     })
-    this.warmup = { controller, done }
+    this.seed = seed
   }
 
   /**
@@ -288,27 +322,18 @@ export class ApiSessionList {
 
   private async discover(cacheMs: number, fresh: boolean, signal?: AbortSignal): Promise<readonly SessionRecord[]> {
     signal?.throwIfAborted()
-    const warm = this.warmup
-    if (fresh && warm) {
-      this.cancelWarmup()
-    } else if (warm && cacheMs > 0) {
-      const wake = signal === undefined ? warm.controller.signal : AbortSignal.any([signal, warm.controller.signal])
-      const interrupted = Promise.withResolvers<void>()
-      const resume = (): void => { interrupted.resolve() }
-      wake.addEventListener('abort', resume, { once: true })
-      try { await Promise.race([warm.done, interrupted.promise]) }
-      finally { wake.removeEventListener('abort', resume) }
-      signal?.throwIfAborted()
-    }
+    if (cacheMs === 0) return this.readDiscovery(cacheMs, signal)
+    if (!fresh && !this.discovery && this.seed) await this.waitFor(this.seed, signal)
     const source = this.ctx.sessionQuery
     const cached = this.discovery
-    if (!fresh && cacheMs > 0 && cached !== undefined && cached.expiresAt > performance.now()) {
+    if (!fresh && cached !== undefined) {
+      if (cached.expiresAt <= performance.now()) this.sharedScan(cacheMs)
       if (cached.changedIds.size === 0) return cached.records
       const ids = [...cached.changedIds]
       const sequence = this.changeSequence
       const changes: SessionRecord[] = []
       for (const id of ids) {
-        if (!this.ctx.remoteAccess.allows({ kind: 'session', id })) return this.readDiscovery(cacheMs, signal)
+        if (!this.ctx.remoteAccess.allows({ kind: 'session', id })) return this.waitFor(this.sharedScan(cacheMs).done, signal)
         // A singleton filter reads one header; multi-id filters enumerate the query corpus.
         const [record] = await source.filterSessions([{ kind: 'id', values: [id] }], signal)
         signal?.throwIfAborted()
@@ -321,23 +346,40 @@ export class ApiSessionList {
       }
       return records
     }
-    if (fresh) this.discovery = undefined
-    return this.readDiscovery(cacheMs, signal)
+    return this.waitFor(this.sharedScan(cacheMs).done, signal)
   }
 
   private async readDiscovery(cacheMs: number, signal?: AbortSignal): Promise<readonly SessionRecord[]> {
     const changedIds = new Set<SessionId>()
     this.pendingChanges = changedIds
     try {
-      const records = await this.ctx.sessionQuery.listSessions(signal)
+      const records = await this.ctx.sessionQuery.listSessions(signal, { saveListIndex: cacheMs > 0 })
       signal?.throwIfAborted()
       if (this.pendingChanges === changedIds) {
+        const previous = this.discovery
         this.discovery = cacheMs === 0 ? undefined
           : { records, expiresAt: performance.now() + cacheMs, changedIds }
+        if (previous) this.publishChanges(previous.records, records, changedIds)
       }
       return records
     } finally {
       if (this.pendingChanges === changedIds) this.pendingChanges = undefined
+    }
+  }
+
+  private publishChanges(previous: readonly SessionRecord[], current: readonly SessionRecord[], changed: Set<SessionId>): void {
+    const before = new Map(previous.map(record => [record.header.id, record]))
+    for (const record of current) {
+      const id = record.header.id
+      const old = before.get(id)
+      before.delete(id)
+      if (changed.has(id) || (old && isDeepStrictEqual(old, record))) continue
+      const live = this.ctx.sessions.get(id)
+      if (!live && record.header.cwd === undefined) continue
+      this.ctx.emit('api-session/added', live ? this.summaryFor(live) : this.summarizeCold(record))
+    }
+    for (const id of before.keys()) {
+      if (!changed.has(id)) this.ctx.emit('api-session/removed', id, true)
     }
   }
 

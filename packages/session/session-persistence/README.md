@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Persist and resume contiguous, append-only session event logs through backend-independent handles. Only one writer per session and backend instance can append. A completed flush makes the written data durable. Readers receive valid records up to the last complete entry. Use the shipped [JSONL backend](../session-persistence-jsonl/README.md) for one compressed log per session, or implement another backend with the same guarantees.
 
+Backends may implement `readListIndex()` to restore provisional metadata saved by a full `listMetadata({ saveListIndex: true })` read. Ordinary metadata reads remain authoritative.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)
