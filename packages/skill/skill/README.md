@@ -41,7 +41,7 @@ Load the plugin like any Cordis plugin. The only configuration limits how many c
 
 | Field | Default | Meaning |
 |---|---|---|
-| `collectCacheMaxEntries` | `128` | Completed cwd/provider catalogs kept in memory |
+| `collectCacheMaxEntries` | `128` | Maximum cached cwd and scope-chain combinations |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-skill) is the exhaustive source for every accepted field.
 
@@ -91,7 +91,7 @@ The registry is host+per-scope layered, the shape the tools registry established
 
 ### Catalog collection
 
-A read (`list`/`snapshot`) collects each layer's candidates: runtime skills first, then each provider's `list()` result, awaiting providers sequentially and containing failures. Candidates are validated, deduplicated within the layer, and merged across layers; summaries sort by name. Completed collections are cached per cwd, scope chain, and revision up to `collectCacheMaxEntries`; an in-flight collection retries once when a provider or runtime mutation bumps the revision mid-read, and a second change returns the latest candidates as an incomplete, uncached observation.
+A read (`list` or `snapshot`) collects runtime skills and provider candidates in registration order. The registry validates candidates, deduplicates each layer, merges the layers, and sorts summaries by name. Concurrent reads of the same cwd, scope chain, and revision share discovery. Joining readers can cancel independently. If the first lookup is cancelled, remaining readers retry with their own lookup options. Each cwd and scope chain retains complete provider observations and, when all providers succeeded, the merged catalog. A lookup retries once if the revision changes during discovery. A second change yields an incomplete result without publishing the in-flight observations.
 
 ### Loading and staleness
 
@@ -99,7 +99,7 @@ A read (`list`/`snapshot`) collects each layer's candidates: runtime skills firs
 
 ### Invalidation
 
-The registry has no TTL: only a provider calling its registration-scoped `invalidate()`, or a runtime registration or disposal, clears completed catalogs. Each invalidation bumps a revision, clears the cache, and emits the unfiltered `skills/change` event; consumers refetch with their own lookup options. `invalidate()` takes effect only while the exact registration that received it is still active, so a late callback cannot disturb a replacement provider with the same name.
+A provider’s registration-scoped `invalidate()` clears its observations and invalidates the merged catalogs. Other providers retain their complete observations. Registration and disposal clear the entire cache. Each invalidation advances the revision and emits `skills/change` so consumers can refresh their own views. Callbacks from disposed registrations have no effect.
 
 </details>
 

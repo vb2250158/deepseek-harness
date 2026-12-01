@@ -218,6 +218,22 @@ describe('probeNoFollow', () => {
 })
 
 describe('listDirectory', () => {
+  it('preserves sorted entries and a vanished junction target across batches', async () => {
+    const root = join(dir, 'listed')
+    const destination = join(dir, 'temporary')
+    await mkdir(root)
+    await mkdir(destination)
+    const names = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, '0') + '.txt')
+    await Promise.all(names.map(name => writeFile(join(root, name), name)))
+    await symlink(destination, join(root, 'gone'), 'junction')
+    await rm(destination, { recursive: true })
+
+    const entries = await listDirectory(localTarget(root))
+    expect(entries.map(entry => entry.name)).toEqual([...names, 'gone'])
+    expect(entries.slice(0, -1).every(entry => entry.type === 'file' && entry.size === 6)).toBe(true)
+    expect(entries.at(-1)).toMatchObject({ type: 'other' })
+  })
+
   it.skipIf(process.platform === 'win32')('preserves physical parent traversal in displayed child paths', async () => {
     const lexical = join(dir, 'lexical')
     const physical = join(dir, 'physical')

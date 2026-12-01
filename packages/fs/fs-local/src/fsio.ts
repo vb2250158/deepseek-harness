@@ -17,6 +17,7 @@ import { copyFileDaclWin32, replaceFileWin32 } from './win32.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 const BINARY_SAMPLE_BYTES = 8192
+const DIRECTORY_METADATA_CONCURRENCY = 8
 const realpath = promisify(realpathCallback.native)
 // Bound one non-abortable FileHandle.read so cancellation is observed between chunks.
 const DIFF_BASIS_READ_CHUNK_BYTES = 64 * 1024
@@ -323,22 +324,30 @@ export async function listDirectory(target: LocalTarget, signal?: AbortSignal): 
   throwIfAborted(signal, 'list')
 
   const result: LocalDirEntry[] = []
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+  entries.sort((left, right) => left.name.localeCompare(right.name))
+  for (let offset = 0; offset < entries.length; offset += DIRECTORY_METADATA_CONCURRENCY) {
     throwIfAborted(signal, 'list')
-    try {
-      const childTarget = await resolveListedChildTarget(target, entry.name)
-      const childInfo = await probe(childTarget.targetKey)
-      result.push({
-        name: entry.name,
-        type: childInfo?.type ?? 'other',
-        target: childTarget,
-        ...(childInfo ? { version: childInfo.version } : {}),
-        ...(childInfo?.type === 'file' ? { size: childInfo.size } : {}),
-      })
-    } catch (error: unknown) {
-      throw fsErrorFromErrno('list', localDisplayPath(target.displayPath, entry.name), error)
+    const batch = entries.slice(offset, offset + DIRECTORY_METADATA_CONCURRENCY)
+    const children = await Promise.allSettled(batch.map(async (entry): Promise<LocalDirEntry> => {
+      try {
+        const childTarget = await resolveListedChildTarget(target, entry.name)
+        const childInfo = await probe(childTarget.targetKey)
+        return {
+          name: entry.name,
+          type: childInfo?.type ?? 'other',
+          target: childTarget,
+          ...(childInfo ? { version: childInfo.version } : {}),
+          ...(childInfo?.type === 'file' ? { size: childInfo.size } : {}),
+        }
+      } catch (error: unknown) {
+        throw fsErrorFromErrno('list', localDisplayPath(target.displayPath, entry.name), error)
+      }
+    }))
+    for (const child of children) {
+      if (child.status === 'rejected') throw child.reason
+      throwIfAborted(signal, 'list')
+      result.push(child.value)
     }
-    throwIfAborted(signal, 'list')
   }
   return result
 }

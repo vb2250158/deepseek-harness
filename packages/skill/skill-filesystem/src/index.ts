@@ -502,6 +502,12 @@ class SkillWatchManager {
       persistent: true,
       ignoreInitial: true,
       depth: 1,
+      ignored: (path) => {
+        const segments = containedSegments(mode.anchor, path)
+        if (segments === undefined) return false
+        if (state.root.skipSystem === true && segments[0] === '.system') return true
+        return segments.length > 1 && (segments.length !== 2 || segments[1] !== 'SKILL.md')
+      },
       followSymlinks: this.config.followSymlinks,
       atomic: true,
       awaitWriteFinish: {

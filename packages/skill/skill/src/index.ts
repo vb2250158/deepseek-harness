@@ -273,13 +273,13 @@ export interface SkillProvider {
 export interface SkillProviderControl {
   /** Aborts if registration fails or when the exact provider registration is disposed. */
   readonly signal: AbortSignal
-  /** Invalidate completed catalogs and notify consumers only while the exact registration remains active. */
+  /** Evict this provider's observations and notify consumers while the registration remains active. */
   readonly invalidate: () => void
 }
 
 /** Skill registry configuration. */
 export interface Config {
-  /** Maximum number of completed cwd/provider catalogs kept in memory. */
+  /** Maximum number of cwd and scope-chain combinations retaining completed observations. */
   readonly collectCacheMaxEntries?: number
 }
 
@@ -319,6 +319,20 @@ interface RegisteredProvider {
 interface LayerCollectResult {
   entries: IndexedCandidate[]
   cacheable: boolean
+}
+
+/** Complete provider observations for one cwd and scope chain. */
+type ProviderCatalogs = Map<number, IndexedCandidate[]>
+
+interface CachedCatalog {
+  providers: ProviderCatalogs
+  merged?: Map<string, IndexedCandidate>
+}
+
+interface PendingCatalog {
+  revision: number
+  signal: AbortSignal | undefined
+  result: Promise<CollectResult>
 }
 
 interface CollectResult {
@@ -366,7 +380,8 @@ export class SkillRegistry extends Service {
     scope => new SkillLayer(scope),
     () => { this.invalidateCache() },
   )
-  private readonly collectCache = new Map<string, Map<string, IndexedCandidate>>()
+  private readonly collectCache = new Map<string, CachedCatalog>()
+  private readonly pendingCatalogs = new Map<string, PendingCatalog>()
   private revision = 0
   private nextProviderOrder = 0
   /** Stable identities for cache keys; scope keys are opaque identity-compared objects. */
@@ -398,8 +413,9 @@ export class SkillRegistry extends Service {
       signal: lifecycle.signal,
       invalidate: () => {
         const active = registration
-        if (active !== undefined && active.layer.providers.get(active.name)?.provider === provider) {
-          this.invalidateCache()
+        const current = active?.layer.providers.get(active.name)
+        if (current !== undefined && current.provider === provider) {
+          this.invalidateCache(current.order)
         }
       },
     }
@@ -527,11 +543,30 @@ export class SkillRegistry extends Service {
       // The chain is part of the key rather than assumed stable: a blank-session
       // recompose re-parents an existing scope without touching this registry,
       // and only a chain-bearing key makes the next read see the new preset.
-      const key = this.collectCacheKey(options.cwd, scopeChainOf(options.scope), revision)
+      const key = this.collectCacheKey(options.cwd, scopeChainOf(options.scope))
       const cached = this.collectCache.get(key)
-      if (cached !== undefined) return { entries: cached, cacheable: true }
+      if (cached?.merged !== undefined) return { entries: cached.merged, cacheable: true }
 
-      const result = await this.collectFresh(options)
+      const pending = this.pendingCatalogs.get(key)
+      let result: CollectResult
+      if (pending?.revision === revision && !pending.signal?.aborted) {
+        try {
+          result = await waitWithAbort(pending.result, options.signal)
+        } catch (error) {
+          throwIfAborted(options.signal)
+          if (!pending.signal?.aborted) throw error
+          // The provider borrows the first lookup's options. A surviving reader retries with its own signal.
+          continue
+        }
+      } else {
+        const owned = { revision, signal: options.signal, result: this.discoverCatalog(options, key, revision, cached) }
+        this.pendingCatalogs.set(key, owned)
+        try {
+          result = await owned.result
+        } finally {
+          if (this.pendingCatalogs.get(key) === owned) this.pendingCatalogs.delete(key)
+        }
+      }
       throwIfAborted(options.signal)
       if (revision !== this.revision) {
         if (attempt < MAX_COLLECT_ATTEMPTS) {
@@ -540,18 +575,28 @@ export class SkillRegistry extends Service {
         }
         return { entries: result.entries, cacheable: false }
       }
-      if (result.cacheable) {
-        this.collectCache.set(key, result.entries)
-        if (this.collectCache.size > this.collectCacheMaxEntries) {
-          const oldest = this.collectCache.keys().next() as IteratorYieldResult<string>
-          this.collectCache.delete(oldest.value)
-        }
-      }
       return result
     }
   }
 
-  private async collectFresh(options: SkillViewOptions): Promise<CollectResult> {
+  private async discoverCatalog(
+    options: SkillViewOptions, key: string, revision: number, cached: CachedCatalog | undefined,
+  ): Promise<CollectResult> {
+    const providers = new Map(cached?.providers)
+    const result = await this.collectFresh(options, providers)
+    throwIfAborted(options.signal)
+    if (revision !== this.revision) return result
+    if (result.cacheable || (providers.size > 0 && this.collectCache.get(key)?.merged === undefined)) {
+      this.collectCache.set(key, result.cacheable ? { providers, merged: result.entries } : { providers })
+      if (this.collectCache.size > this.collectCacheMaxEntries) {
+        const oldest = this.collectCache.keys().next() as IteratorYieldResult<string>
+        this.collectCache.delete(oldest.value)
+      }
+    }
+    return result
+  }
+
+  private async collectFresh(options: SkillViewOptions, providers: ProviderCatalogs): Promise<CollectResult> {
     // Global first, then existing chain overlays farthest ancestor first and
     // the exact scope last, so the nearest layer's same-name entry replaces
     // the farther ones — the tools registry's shadowing rule. Rank decides
@@ -560,15 +605,15 @@ export class SkillRegistry extends Service {
     const merged = new Map<string, IndexedCandidate>()
     let cacheable = true
     for (const layer of layers) {
-      const collected = await this.collectLayer(layer, options)
+      const collected = await this.collectLayer(layer, options, providers)
       if (!collected.cacheable) cacheable = false
       for (const entry of collected.entries) merged.set(entry.candidate.name, entry)
     }
     return { entries: merged, cacheable }
   }
 
-  private async collectLayer(layer: SkillLayer, options: SkillLookupOptions): Promise<LayerCollectResult> {
-    const collected = await this.listLayerCandidates(layer, options)
+  private async collectLayer(layer: SkillLayer, options: SkillLookupOptions, providers: ProviderCatalogs): Promise<LayerCollectResult> {
+    const collected = await this.listLayerCandidates(layer, options, providers)
     collected.entries.sort(compareIndexedCandidates)
     const seen = new Set<string>()
     const result: IndexedCandidate[] = []
@@ -584,7 +629,9 @@ export class SkillRegistry extends Service {
     return { entries: result, cacheable: collected.cacheable }
   }
 
-  private async listLayerCandidates(layer: SkillLayer, options: SkillLookupOptions): Promise<LayerCollectResult> {
+  private async listLayerCandidates(
+    layer: SkillLayer, options: SkillLookupOptions, providers: ProviderCatalogs,
+  ): Promise<LayerCollectResult> {
     throwIfAborted(options.signal)
     const candidates: IndexedCandidate[] = []
     let cacheable = true
@@ -600,7 +647,11 @@ export class SkillRegistry extends Service {
       runtimeOrder += 1
     }
     for (const { provider, order } of [...layer.providers.values()]) {
-      let localOrder = 0
+      const cached = providers.get(order)
+      if (cached !== undefined) {
+        for (const entry of cached) candidates.push(entry)
+        continue
+      }
       let output: unknown
       try {
         output = await waitWithAbort(provider.list(options), options.signal)
@@ -612,25 +663,31 @@ export class SkillRegistry extends Service {
       if (output === undefined) continue
       const observation = normalizeProviderObservation(output, provider.name)
       if (!observation.complete) cacheable = false
-      for (const candidate of observation.candidates) {
+      const entries = observation.candidates.map((candidate, localOrder) => {
         validateCandidate(candidate, provider.name)
-        candidates.push({ candidate, provider, providerOrder: order, localOrder, layer })
-        localOrder += 1
-      }
+        return { candidate, provider, providerOrder: order, localOrder, layer }
+      })
+      if (observation.complete) providers.set(order, entries)
+      for (const entry of entries) candidates.push(entry)
     }
     return { entries: candidates, cacheable }
   }
 
-  private invalidateCache(): void {
+  private invalidateCache(providerOrder?: number): void {
     this.revision += 1
-    this.collectCache.clear()
+    if (providerOrder === undefined) this.collectCache.clear()
+    else {
+      for (const catalog of this.collectCache.values()) {
+        if (catalog.providers.delete(providerOrder)) delete catalog.merged
+      }
+    }
     this.notifyChange()
   }
 
   /** Invalidate after a stale definition load, only while the exact registration that produced the entry is still live. */
   private invalidateEntry(entry: IndexedCandidate): void {
     /* v8 ignore else -- A definition load can outlive the exact provider registration it selected. */
-    if (entry.layer.providers.get(entry.provider.name)?.provider === entry.provider) this.invalidateCache()
+    if (entry.layer.providers.get(entry.provider.name)?.order === entry.providerOrder) this.invalidateCache(entry.providerOrder)
   }
 
   private scopeId(key: ScopeKey): number {
@@ -643,8 +700,8 @@ export class SkillRegistry extends Service {
     return id
   }
 
-  private collectCacheKey(cwd: string | undefined, chain: ScopeKey[], revision: number): string {
-    return JSON.stringify({ cwd, scopes: chain.map(key => this.scopeId(key)), revision })
+  private collectCacheKey(cwd: string | undefined, chain: ScopeKey[]): string {
+    return JSON.stringify({ cwd, scopes: chain.map(key => this.scopeId(key)) })
   }
 
   /** Notify catalog observers without making their refresh work load-bearing. */

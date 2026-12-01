@@ -56,7 +56,7 @@ interface SkillProvider {
 interface SkillProviderControl {
   /** Aborts if registration fails or when the exact provider registration is disposed. */
   readonly signal: AbortSignal
-  /** Invalidate completed catalogs and notify consumers only while the exact registration remains active. */
+  /** Evict this provider's observations and notify consumers while the registration remains active. */
   readonly invalidate: () => void
 }
 ```
@@ -219,7 +219,7 @@ interface SkillViewOptions extends SkillLookupOptions {
 ```ts type-equiv
 /** Skill registry configuration. */
 interface Config {
-  /** Maximum number of completed cwd/provider catalogs kept in memory. */
+  /** Maximum number of cwd and scope-chain combinations retaining completed observations. */
   readonly collectCacheMaxEntries?: number
 }
 ```

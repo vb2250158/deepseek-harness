@@ -681,6 +681,33 @@ describe('SkillRegistry registry', () => {
     expect(flakyCalls).toBe(3)
   })
 
+  it('reuses complete sibling observations while a provider fails, recovers, and expires', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const stable = new MemoryProvider([memorySkill('stable-skill', 'Stable', 10)])
+    registerProvider(ctx, stable)
+    const remoteList = vi.fn<SkillProvider['list']>()
+      .mockRejectedValueOnce(new Error('disconnected'))
+      .mockResolvedValueOnce({ candidates: [], complete: false })
+      .mockResolvedValue([])
+    let expire = (): void => {}
+    ctx.skills.registerProvider((control) => {
+      expire = control.invalidate
+      return { name: 'remote', list: remoteList, get: async () => undefined }
+    })
+
+    const lookup = { cwd: '/workspace' }
+    for (const complete of [false, false, true, true]) {
+      expect(await ctx.skills.snapshot(lookup)).toMatchObject({ skills: [{ name: 'stable-skill' }], complete })
+    }
+    expire()
+    expect((await ctx.skills.snapshot(lookup)).complete).toBe(true)
+    expect(stable.listCalls).toBe(1)
+    expect(remoteList).toHaveBeenCalledTimes(4)
+    await ctx.skills.list({ cwd: '/other' })
+    expect(stable.listCalls).toBe(2)
+  })
+
   it('keeps candidates from incomplete provider observations loadable without caching them', async () => {
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
@@ -706,6 +733,47 @@ describe('SkillRegistry registry', () => {
     expect((await ctx.skills.get('available-skill'))?.content).toBe('available-skill body.')
     expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['available-skill'])
     expect(listCalls).toBe(3)
+  })
+
+  it('shares concurrent discovery and lets each joining reader stop waiting', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const gate = Promise.withResolvers<SkillCandidate[]>()
+    const provider = new MemoryProvider([])
+    const list = vi.spyOn(provider, 'list').mockReturnValue(gate.promise)
+    registerProvider(ctx, provider)
+    const owner = new AbortController()
+    const reader = new AbortController()
+    const first = ctx.skills.list({ cwd: '/work', signal: owner.signal })
+    const cancelled = ctx.skills.snapshot({ cwd: '/work', signal: reader.signal })
+    const waiting = ctx.skills.list({ cwd: '/work' })
+    reader.abort(new Error('left view'))
+    await expect(cancelled).rejects.toThrow('left view')
+    expect(owner.signal.aborted).toBe(false)
+    gate.resolve([memorySkill('shared', 'Shared', 10)])
+    expect(await first).toEqual(await waiting)
+    expect(list).toHaveBeenCalledTimes(1)
+  })
+
+  it('continues a surviving lookup with its own options when the first reader cancels', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const abandoned = Promise.withResolvers<SkillCandidate[]>()
+    const provider = new MemoryProvider([])
+    const list = vi.spyOn(provider, 'list').mockReturnValueOnce(abandoned.promise)
+      .mockResolvedValueOnce([memorySkill('survivor', 'Survivor', 10)])
+    registerProvider(ctx, provider)
+    const owner = new AbortController()
+    const first = ctx.skills.list({ cwd: '/work', signal: owner.signal })
+    const lookup = { cwd: '/work', signal: new AbortController().signal }
+    const waiting = ctx.skills.list(lookup)
+    owner.abort(new Error('first reader left'))
+    await expect(first).rejects.toThrow('first reader left')
+    expect(await waiting).toMatchObject([{ name: 'survivor' }])
+    expect(list.mock.calls[1]?.[0]).toBe(lookup)
+    abandoned.resolve([])
+    expect(await ctx.skills.list(lookup)).toMatchObject([{ name: 'survivor' }])
+    expect(list).toHaveBeenCalledTimes(2)
   })
 
   it('invalidates only the exact registered provider and ignores its late callbacks', async () => {

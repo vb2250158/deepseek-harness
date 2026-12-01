@@ -10,7 +10,7 @@ import SkillRegistry from '@deepseek-ai/dsh-skill'
 interface FakeWatcherControl {
   emitter: EventEmitter & { close(): Promise<void> }
   closeCalls: number
-  options: Record<string, unknown>
+  options: { persistent?: boolean; followSymlinks?: boolean; ignored?: (path: string) => boolean }
   path: string
 }
 
@@ -64,7 +64,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 vi.mock('chokidar', () => ({
   default: {
-    watch(path: unknown, options: Record<string, unknown>) {
+    watch(path: unknown, options: FakeWatcherControl['options']) {
       const emitter = new EventEmitter() as EventEmitter & { close(): Promise<void> }
       const control: FakeWatcherControl = { emitter, closeCalls: 0, options, path: String(path) }
       emitter.close = async () => {
@@ -260,6 +260,15 @@ describe('skill-filesystem watcher failures', () => {
     ctx.on('skills/change', () => { invalidations += 1 })
     const first = watcherHarness.watchers[0]
     if (first === undefined) throw new Error('expected a root watcher')
+
+    const ignored = first.options.ignored
+    if (typeof ignored !== 'function') throw new Error('expected a filter for native skill watches')
+    for (const child of ['', 'flat.md', 'new-skill', 'new-skill/SKILL.md']) {
+      expect(ignored(join(first.path, child))).toBe(false)
+    }
+    for (const child of ['.system', 'new-skill/references', 'new-skill/assets/SKILL.md']) {
+      expect(ignored(join(first.path, child))).toBe(true)
+    }
 
     first.emitter.emit('change', join(first.path, 'notes.txt'))
     first.emitter.emit('change', join(home, 'outside.md'))
