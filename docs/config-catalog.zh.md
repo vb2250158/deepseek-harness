@@ -4335,7 +4335,7 @@ export interface Config {
 ```ts config-catalog
 /** Skill registry configuration. */
 export interface Config {
-  /** Maximum number of completed cwd/provider catalogs kept in memory. */
+  /** Maximum number of cwd and scope-chain combinations retaining completed observations. */
   readonly collectCacheMaxEntries?: number
 }
 ```
