@@ -629,6 +629,30 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('records a Host model selection without saving the profile default', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    onTestFinished(() => ctx.fiber.dispose())
+    const profileDefault = { provider: 'deepseek-official', model: 'deepseek-chat' }
+    const saveDefaultModelSelection = vi.fn()
+    const controller = await createSessionTestController(ctx, {
+      defaultModelSelection: () => profileDefault,
+      saveDefaultModelSelection,
+      cwd: '/tmp',
+    })
+    const selection = { provider: profileDefault.provider, model: 'deepseek-reasoner' }
+
+    await expect(controller.selectSessionModel({ sessionId, ...selection })).resolves.toMatchObject({ selected: selection })
+    expect(agent.model.current()).toEqual(selection)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'model/selection', data: selection })
+    expect(saveDefaultModelSelection).not.toHaveBeenCalled()
+    expect(ctx.agentDefaultModel.currentSelection()).toEqual(profileDefault)
+
+    await expect(controller.selectSessionModel({ sessionId, ...selection, provider: 'missing' }))
+      .rejects.toMatchObject({ code: 'session/model-unavailable' })
+    expect(agent.model.current()).toEqual(selection)
+    expect(saveDefaultModelSelection).not.toHaveBeenCalled()
+  })
+
   it('accepts consecutive model switches while default persistence is blocked', async () => {
     const { ctx, sessionId } = await harness()
     const release = Promise.withResolvers<undefined>()

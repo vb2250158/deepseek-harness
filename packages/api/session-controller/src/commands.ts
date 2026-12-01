@@ -163,7 +163,23 @@ export class SessionCommandController {
    * @param request - Session identity and requested model selection.
    * @returns the normalized selection recorded for the Session, without waiting for default persistence.
    */
-  async selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
+  selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
+    return this.recordModelSelection(request, true)
+  }
+
+  /**
+   * Validate and record a model selection scoped to one Session.
+   * @param request - Session identity and requested model selection.
+   * @returns the normalized selection recorded for the Session.
+   */
+  selectSessionModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
+    return this.recordModelSelection(request, false)
+  }
+
+  private async recordModelSelection(
+    request: SessionSelectModelRequest,
+    saveDefault: boolean,
+  ): Promise<SessionSelectModelValue> {
     const agent = await this.resolveAgent(request.sessionId)
     return this.agents.serializeImageAdmission(agent, async () => {
       try {
@@ -177,11 +193,13 @@ export class SessionCommandController {
         }
         await this.ctx.llm.resolveCallConfig(selected)
         agent.model.select(selected)
-        void this.ctx.agentDefaultModel.saveSelection(selected).catch((error: unknown) => {
-          this.ctx.logger.warn(
-            `session-controller: model selection changed for the Session but the default was not saved: ${String(error)}`,
-          )
-        })
+        if (saveDefault) {
+          void this.ctx.agentDefaultModel.saveSelection(selected).catch((error: unknown) => {
+            this.ctx.logger.warn(
+              `session-controller: model selection changed for the Session but the default was not saved: ${String(error)}`,
+            )
+          })
+        }
         return { selected: { ...selected } }
       } catch (error) {
         if (remoteErrorOf(error) !== undefined) throw error

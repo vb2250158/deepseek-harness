@@ -367,6 +367,15 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
+   * Resume the Session and record its model selection without saving the profile default.
+   * @param request - Session identity and requested model selection.
+   * @returns the normalized selection recorded for the Session.
+   */
+  selectSessionModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
+    return this.commands.selectSessionModel(request)
+  }
+
+  /**
    * Make the default an account model after login when no provider API key is configured.
    * A saved default naming a listed account model is retained with its reasoning effort.
    * @returns after saving the first available model or retaining the existing default.

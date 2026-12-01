@@ -113,6 +113,8 @@ GUI model selection requires the exact provider/model pair in the available cata
 
 Concurrent `modelCatalog()` reads with the same captured default share one provider-catalog build. Completion, rejection, provider/model notifications, settings or credential changes, and controller disposal release that shared reference; subsequent reads build a fresh catalog, including after partial provider failures. An old read cannot clear a newer shared read. Each RPC retains its existing completion lifetime; disposal does not wait for an adapter lookup that offers no cancellation.
 
+Host plugins can call `sessionController.selectSessionModel(request)` to resume a Session and record its model selection while preserving the profile default.
+
 A successful `selectModel` response carries the recorded Session selection and its log cursor. The response is independent of the background save of the default profile setting. The loop registers its projection; a change applies to the next step while a prepared step retains its captured choice. Default saves run in the background in submission order; a failure logs a warning and leaves the Session selection intact. A Session with no recorded selection or request reads the last successfully saved default through live `AgentOptions` accessors. An explicit choice is recorded even when it equals that default. Omitting reasoning effort clears the explicit effort and lets each request use the adapter default.
 
 -----
