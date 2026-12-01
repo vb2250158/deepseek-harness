@@ -179,7 +179,7 @@ export class ApiSessionList {
     const scan = this.sharedScan(cacheMs)
     const source = this.ctx.sessionQuery
     const changes = this.pendingChanges
-    if (!source.readListIndex || !changes) return
+    if (!changes) return
     const seed = source.readListIndex(scan.controller.signal).then((records) => {
       if (records && !this.discovery && this.scan === scan && this.pendingChanges === changes) {
         this.discovery = { records, expiresAt: -Infinity, changedIds: new Set(changes) }

@@ -3138,8 +3138,9 @@ describe('JsonlSessionPersistence metadata reads', () => {
     expect(await readIndex()).toBeUndefined()
     expect(await ctx.sessionPersistence.listMetadata({ saveListIndex: true })).toEqual([])
     expect(await readIndex()).toEqual([])
-    const envelope = JSON.parse(await readFile(index, 'utf8'))
-    await writeFile(index, JSON.stringify({ ...envelope, rows: [{ header: {}, sourceVersion: 0 }] }))
+    await writeFile(index, JSON.stringify({
+      version: 1, root, compression: 'none', rows: [{ header: {}, sourceVersion: 0 }],
+    }))
     expect(await readIndex()).toBeUndefined()
   })
 

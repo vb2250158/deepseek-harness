@@ -854,7 +854,9 @@ export class JsonlSessionPersistence extends SessionPersistence {
       await rename(staging, path)
     } catch (error: unknown) {
       if (!isENOENT(error)) this.ctx.logger.warn('Could not save session list startup index', error)
-      await rm(staging, { force: true }).catch((cleanup: unknown) => this.ctx.logger.warn('Could not remove index staging file', cleanup))
+      await rm(staging, { force: true }).catch((cleanup: unknown) => {
+        this.ctx.logger.warn('Could not remove index staging file', cleanup)
+      })
     }
   }
 
