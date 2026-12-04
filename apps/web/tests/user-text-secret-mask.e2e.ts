@@ -63,8 +63,17 @@ describe('web e2e: credential mask in user text', () => {
     const masked = { run: await run.boundingBox(), bubble: await text.boundingBox() }
     await page.getByRole('button', { name: 'Show secret', exact: true }).click()
     await expect.poll(() => text.textContent()).toBe(PROMPT)
-    // The monospace run keeps one mask character per original character, so revealing does not move the line.
-    expect({ run: await run.boundingBox(), bubble: await text.boundingBox() }).toEqual(masked)
+    // Segmenting the masked value may round an advance by one browser layout unit.
+    // Revealing still keeps both the line and bubble in place.
+    const revealed = { run: await run.boundingBox(), bubble: await text.boundingBox() }
+    for (const target of ['run', 'bubble'] as const) {
+      const before = masked[target]
+      const after = revealed[target]
+      if (before === null || after === null) throw new Error(`Expected both ${target} boxes`)
+      for (const field of ['x', 'y', 'width', 'height'] as const) {
+        expect(Math.abs(after[field] - before[field])).toBeLessThanOrEqual(1 / 64)
+      }
+    }
     await page.getByRole('button', { name: 'Hide secret', exact: true }).click()
     await expect.poll(() => text.textContent()).not.toContain(KEY)
     expect(tripwire.pageErrors).toEqual([])

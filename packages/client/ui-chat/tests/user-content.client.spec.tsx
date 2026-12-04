@@ -66,7 +66,7 @@ async function bench() {
       userText.register(rule)
     }
     ctx.slots.registerFactory({
-      name: 'conversation.user.text', scope: 'session', inline: true,
+      name: 'conversation.user.text', scope: 'session',
       children: { 'conversation.user.text.node': { kind: 'keyed', scope: 'session', inline: true } },
       inject: (): UserTextInjected => ({
         hooks: { userTextRevision: {
@@ -130,17 +130,43 @@ async function bench() {
 describe('user Content Factory', () => {
   it('renders prepared text directly without a row, admission markers, time, or copy controls', async () => {
     const b = await bench()
-    const text = '**literal user text**\nsecond line'
+    const text = '## User message\n\n- **First line**\n- `second line`'
     const view = b.render(b.factory({ content: { ...empty, text }, facts: {}, loadImage: b.loadImage }))
-    const textNode = view.getByText('**literal user text** second line')
-    expect(textNode.textContent).toBe(text)
-    expect(textNode.closest('div')?.matches(`${USER_STACK} > [data-message-bubble]:only-child`)).toBe(true)
-    expect(view.container.querySelector('strong, time, [role="status"], [data-pending-steering], [data-submission-echo]')).toBeNull()
+    const heading = view.getByRole('heading', { level: 2, name: 'User message' })
+    expect(heading.closest('[data-message-bubble]')?.matches(`${USER_STACK} > [data-message-bubble]:only-child`)).toBe(true)
+    expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['First line', 'second line'])
+    expect(view.getByText('First line').tagName).toBe('STRONG')
+    expect(view.getByText('second line').tagName).toBe('CODE')
+    expect(view.container.querySelector('time, [role="status"], [data-pending-steering], [data-submission-echo]')).toBeNull()
     expect(view.queryAllByRole('button')).toHaveLength(0)
     expect(view.container.querySelector('[data-message-attachments]')).toBeNull()
     expect(b.runtime.factoryOf('conversation.chat.user.content')).toMatchObject({
       component: UserContent, scope: 'session', locale: 'chat',
     })
+  })
+
+  it('keeps a reference actionable inside a Markdown list item', async () => {
+    const b = await bench()
+    const text = '## Review\n\n- **Open** @notes.md\n- Check the diff'
+    const view = b.render(b.factory({ content: { ...empty, text }, facts: {}, interactive: true, loadImage: b.loadImage }))
+    const file = view.getByRole('button', { name: 'notes.md' })
+    expect(file.closest('li')?.querySelector('strong')?.textContent).toBe('Open')
+    expect(view.getAllByRole('listitem')).toHaveLength(2)
+    fireEvent.click(file)
+    expect(b.openFile).toHaveBeenCalledWith('notes.md')
+  })
+
+  it.each([
+    ['a code fence', '```text\n@notes.md\n```'],
+    ['a link label', '[open @notes.md here](https://example.test)'],
+    ['literal private-use text', '\uE000 @notes.md'],
+    ['escaped private-use text', '&#57344;0&#57345; @notes.md'],
+  ])('renders an inline reference safely beside %s', async (_case, text) => {
+    const b = await bench()
+    const view = b.render(b.factory({ content: { ...empty, text }, facts: {}, interactive: true, loadImage: b.loadImage }))
+    expect(view.getByRole('button', { name: 'notes.md' })).toBeTruthy()
+    expect(view.container.querySelector('pre, a')).toBeNull()
+    expect(view.container.textContent).toBe(text.replace('@notes.md', 'notes.md'))
   })
 
   it('keeps mixed files, durable images, and local previews in their prepared order through its user-image Slot', async () => {

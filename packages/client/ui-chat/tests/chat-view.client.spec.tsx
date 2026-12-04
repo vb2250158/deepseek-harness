@@ -3891,20 +3891,17 @@ describe('ChatView', () => {
     expect(useAccess).toHaveBeenCalledWith('session/fork')
   })
 
-  it('renders assistant Markdown across history, streaming, final, and interrupted states while user text stays literal', () => {
+  it('renders user Markdown and assistant Markdown across history, streaming, final, and interrupted states', () => {
     const markdown = '# Rendered\n\n- **one**\n- `two`'
     const h = makeHarness({ nodes: [user(1, markdown), assistant(2, markdown)] })
     const view = render(<h.ChatView {...h.props} />)
-    expect(view.container.querySelectorAll('h1')).toHaveLength(1)
-    const literal = view.getByText((_content, element) => (
-      element?.tagName === 'SPAN' && element.childElementCount === 0 && element.textContent === markdown
-    ))
-    expect(literal.querySelector('h1')).toBeNull()
+    expect(view.container.querySelectorAll('h1')).toHaveLength(2)
+    expect(view.container.querySelector('[data-message-bubble] h1')?.textContent).toBe('Rendered')
 
     act(() => {
       h.setChat({ partial: { turn: 2, step: 1, blocks: [{ kind: 'text', text: markdown }] } })
     })
-    expect(view.container.querySelectorAll('h1')).toHaveLength(2)
+    expect(view.container.querySelectorAll('h1')).toHaveLength(3)
     expect(view.container.querySelector('[data-streaming="true"] h1')?.textContent).toBe('Rendered')
 
     act(() => {
@@ -3913,7 +3910,7 @@ describe('ChatView', () => {
         partial: null,
       })
     })
-    expect(view.container.querySelectorAll('h1')).toHaveLength(2)
+    expect(view.container.querySelectorAll('h1')).toHaveLength(3)
     expect(view.container.querySelector('[data-streaming="true"]')).toBeNull()
 
     act(() => {
@@ -3926,7 +3923,7 @@ describe('ChatView', () => {
       })
     })
     expect(view.getByText('已停止')).toBeTruthy()
-    expect(view.container.querySelectorAll('h1')).toHaveLength(2)
+    expect(view.container.querySelectorAll('h1')).toHaveLength(3)
   })
 
   it('hands each final-language fence to the Chat fence slot', () => {

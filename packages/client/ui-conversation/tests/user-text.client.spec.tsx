@@ -39,6 +39,20 @@ const project = (
   render(<div data-host>{textView(text, labels, slashNames, slashKind)}</div>).container.querySelector('[data-host]')!
 
 describe('UserText projection', () => {
+  it('preserves the inline quote separator when Markdown is enabled', () => {
+    const content = createUserTextFixture()({
+      text: '> Quoted excerpt.\n\nUse that excerpt.',
+      facts: {},
+      markdownLabels: {
+        code: { copyLabel: 'Copy', copiedLabel: 'Copied', toolbarLabels: { codeLabel: 'Code', wrapLabel: 'Wrap', unwrapLabel: 'Unwrap' } },
+        footnotes: 'Footnotes',
+      },
+    })
+    const view = render(<div>{content}</div>)
+    expect(view.container.querySelector('[data-quote-preview]')).not.toBeNull()
+    expect(view.container.textContent).toBe('Quoted excerpt. Use that excerpt.')
+  })
+
   it('retains complete original text, reports a cached matching failure once, and recovers', () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())

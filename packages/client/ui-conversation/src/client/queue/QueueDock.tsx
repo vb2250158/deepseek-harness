@@ -228,11 +228,11 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                             ))}
                         </span>
                       )}
-                      <span className={css.preview}>{renderFactorySlot('conversation.user.text', {
+                      <div className={css.preview}>{renderFactorySlot('conversation.user.text', {
                         text: extractTextContent(row.content),
                         facts: QUEUE_TEXT_FACTS,
                         interactive: false, ellipsis: true,
-                      })}</span>
+                      })}</div>
                     </>
                   )}
                 {queueMutable && <div className={css.actions}>
@@ -346,11 +346,11 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                       ))}
                   </span>
                 )}
-                <span className={css.preview}>{renderFactorySlot('conversation.user.text', {
+                <div className={css.preview}>{renderFactorySlot('conversation.user.text', {
                   text: submission.text,
                   facts: QUEUE_TEXT_FACTS,
                   interactive: false, ellipsis: true,
-                })}</span>
+                })}</div>
                 <span className={css.status} role="status">{t('queue.sending')}</span>
                 {queueMutable && <div className={css.actions}>
                   <button

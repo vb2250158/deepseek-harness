@@ -1,5 +1,5 @@
 /**
- * Untrusted assistant-Markdown renderer over the direct mdast pipeline:
+ * Untrusted Markdown renderer over the direct mdast pipeline:
  * `parse.ts` grammars, the incremental streaming parser, and `render.tsx`.
  * While a message streams, all but the trailing two blocks freeze as cached
  * React elements and only the source tail behind them re-parses per chunk,
@@ -11,7 +11,7 @@
  * full parse self-heals it.
  */
 
-import { memo, useMemo, useRef } from 'react'
+import { Fragment, memo, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import { copyKatexAsTex } from './copy-tex.ts'
@@ -27,6 +27,12 @@ import css from './MarkdownText.module.css'
 
 export type { MarkdownCodeLabels, MarkdownFileMentions, MarkdownLabels, MarkdownPathImages } from './render.tsx'
 
+/** Inline elements with source ranges that must stay opaque to Markdown. */
+interface MarkdownInlineContent {
+  readonly ranges: readonly { start: number; end: number; render: () => ReactNode }[]
+  readonly fallback: () => ReactNode
+}
+
 /** One settled full render: parse with math, resolve references, append the footnote section. */
 function renderSettled(
   text: string,
@@ -34,8 +40,47 @@ function renderSettled(
   fileMentions: MarkdownFileMentions | undefined,
   pathImages: MarkdownPathImages | undefined,
   omitHtml: boolean,
-): ReactNode[] {
-  const root = parseGfmWithMath(text)
+  inlineContent: MarkdownInlineContent | undefined,
+): ReactNode[] | undefined {
+  let source = text
+  let renderText: MarkdownRenderContext['renderText']
+  let inlineState: { pending: Map<number, () => ReactNode>; invalid: boolean } | undefined
+  if (inlineContent !== undefined && inlineContent.ranges.length > 0) {
+    const { ranges } = inlineContent
+    // Keep registered content out of Markdown destinations, fence metadata, and raw HTML.
+    const prefix = '\uE000'
+    if (text.includes(prefix)) return undefined
+    const token = new RegExp(`${prefix}(\\d+)\uE001`, 'gu')
+    const state = { pending: new Map<number, () => ReactNode>(), invalid: false }
+    inlineState = state
+    let cursor = 0
+    source = ranges.map(({ start, end, render }, index) => {
+      state.pending.set(index, render)
+      const part = text.slice(cursor, start) + `${prefix}${index}\uE001`
+      cursor = end
+      return part
+    }).join('') + text.slice(cursor)
+    renderText = (value) => {
+      const parts = value.split(token)
+      return parts.map((part, index) => {
+        if (index % 2 === 0) return part
+        const range = Number(part)
+        const render = state.pending.get(range)
+        if (render === undefined) {
+          state.invalid = true
+          return null
+        }
+        state.pending.delete(range)
+        return <Fragment key={range}>{render()}</Fragment>
+      })
+    }
+  }
+  const root = parseGfmWithMath(source)
+  if (inlineContent !== undefined && root.children.every((block) => {
+    if (block.type !== 'paragraph' || block.children.length !== 1) return false
+    const child = block.children[0]
+    return child?.type === 'text' && child.value === source.slice(child.position?.start.offset, child.position?.end.offset)
+  })) return undefined
   const targets = createReferenceTargets()
   collectReferenceTargets(root.children, targets)
   const context: MarkdownRenderContext = {
@@ -44,6 +89,7 @@ function renderSettled(
     fileMentions,
     pathImages,
     omitHtml,
+    ...(renderText === undefined ? {} : { renderText }),
     targets,
     footnoteOrder: [],
     footnoteCounts: new Map(),
@@ -57,6 +103,7 @@ function renderSettled(
     false,
   )
   const section = renderFootnoteSection(context)
+  if (inlineState !== undefined && (inlineState.invalid || inlineState.pending.size > 0)) return undefined
   return section === null ? blocks : [...blocks, '\n', section]
 }
 
@@ -155,7 +202,7 @@ class StreamingRenderer {
 }
 
 /**
- * Render untrusted assistant-authored Markdown as semantic React elements.
+ * Render untrusted Markdown as semantic React elements.
  * @param props - Markdown source text preserved by the session projection;
  * `streaming` parses incrementally across chunks and highlights fences as
  * they grow (each fence re-tokenizes only appended text; TeX stays literal
@@ -172,7 +219,11 @@ class StreamingRenderer {
  * `MarkdownDelegateProvider` can delegate ordinary HTTP(S) activation while
  * modified clicks retain native behavior. `variant="compact"` uses secondary
  * text sizing, uniform bold headings, and tight block spacing; the default
- * `body` variant uses the full document typography. `omitHtml` renders raw
+ * `body` variant uses the full document typography. `variant="bubble"` follows
+ * the enclosing message's typography. Settled `inlineContent` replaces sorted,
+ * disjoint source ranges with inline elements. Its fallback preserves the inline
+ * layout for plain paragraphs and when Markdown consumes a range outside ordinary text.
+ * `omitHtml` renders raw
  * HTML as nothing instead of literal text, for documents written for HTML
  * renderers, such as package READMEs. `textInteractionSource` marks the
  * existing root as a source for text selection interactions.
@@ -187,32 +238,34 @@ class StreamingRenderer {
  * absolute HTTP(S) images render directly.
  */
 export const MarkdownText = memo(function MarkdownText({
-  text, streaming = false, labels, fileMentions, pathImages, variant = 'body', omitHtml = false, textInteractionSource = false,
+  text, streaming = false, labels, fileMentions, pathImages, variant = 'body', omitHtml = false, textInteractionSource = false, inlineContent,
 }: {
   text: string
   streaming?: boolean
   labels: MarkdownLabels
   fileMentions?: MarkdownFileMentions | undefined
   pathImages?: MarkdownPathImages | undefined
-  variant?: 'body' | 'compact'
+  variant?: 'body' | 'compact' | 'bubble'
   omitHtml?: boolean
   textInteractionSource?: boolean
+  inlineContent?: MarkdownInlineContent | undefined
 }) {
   const streamRef = useRef<StreamingRenderer | null>(null)
   const streamLabelsRef = useRef<MarkdownLabels>(labels)
   const children = useMemo(() => {
     if (!streaming) {
       streamRef.current = null
-      return renderSettled(text, labels, fileMentions, pathImages, omitHtml)
+      return renderSettled(text, labels, fileMentions, pathImages, omitHtml, inlineContent)
     }
     if (streamRef.current === null || streamLabelsRef.current !== labels || streamRef.current.omitHtml !== omitHtml) {
       streamRef.current = new StreamingRenderer(labels, omitHtml)
       streamLabelsRef.current = labels
     }
     return streamRef.current.render(text)
-  }, [text, streaming, labels, fileMentions, pathImages, omitHtml])
-  return <div className={clsx(css.markdown, variant === 'compact' && css.compact)}
+  }, [text, streaming, labels, fileMentions, pathImages, omitHtml, inlineContent])
+  if (children === undefined) return inlineContent?.fallback()
+  return <div className={clsx(css.markdown, variant !== 'body' && css.compact, variant === 'bubble' && css.messageTypography)}
     data-text-interaction-source={textInteractionSource ? '' : undefined}
-    data-markdown-variant={variant === 'compact' ? variant : undefined}
+    data-markdown-variant={variant !== 'body' ? variant : undefined}
     onCopy={(event) => { copyKatexAsTex(event.nativeEvent, event.currentTarget) }}>{children}</div>
 })

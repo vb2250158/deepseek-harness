@@ -3,7 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { FileUploadReceiptId } from '@deepseek-ai/dsh-client-file-upload/client'
-import type { FileDragActions, ImageLightboxLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { FileDragActions, ImageLightboxLabels, MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {
   MaybeSnapshotSelectorHook, ObservableSnapshot, SnapshotSelectorHook,
@@ -167,6 +167,8 @@ export interface MessageImagesContentInput extends MessageImagesOwnerProps {
 
 /** Transform inputs and independently controlled rendering behavior. */
 export interface UserTextInput extends UserTextDocumentInput {
+  /** Enable Markdown in full message bubbles with caller-localized controls. */
+  readonly markdownLabels?: MarkdownLabels
   /** Enable renderer-owned reference actions; omitted values keep references read-only. */
   readonly interactive?: boolean
   /** Use CSS single-line overflow ellipsis without shortening source text. */
@@ -199,7 +201,7 @@ export type UseConversationViews = SnapshotSelectorHook<readonly ViewTab[]>
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
-    /** Parse one original text and render its business nodes through the owned keyed Slot. */
+    /** Render one original text with optional Markdown and keyed inline decorations. */
     'conversation.user.text': {
       scope: 'session'
       props: UserTextInput

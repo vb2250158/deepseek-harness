@@ -1,0 +1,10 @@
+- heading "消息源" [level=2]
+- list:
+  - listitem:
+    - strong: 消息端
+    - text: ：RabiLink
+  - listitem:
+    - text: 会话 ID：
+    - code: sample-session-rabilink-phone-0123456789abcdef0123456789abcdef
+- heading "消息内容" [level=2]
+- paragraph: 在吗？

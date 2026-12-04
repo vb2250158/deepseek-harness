@@ -223,6 +223,7 @@
     "tests/markdown-images.e2e.ts",
     "tests/markdown-image-refresh.e2e.ts",
     "tests/markdown-file-links.e2e.ts",
+    "tests/user-message-markdown.e2e.ts",
     "tests/user-text-secret-mask.e2e.ts",
     "tests/reference-composer.e2e.ts",
     "tests/mention-path-presence.e2e.ts",

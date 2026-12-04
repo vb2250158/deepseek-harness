@@ -354,7 +354,7 @@ function mainLog(): {
   const calls = galleryCalls()
 
   log.add({ type: 'turn/start', data: { turn } })
-  log.add(userMessage('preview-gallery-user', 'Show the seeded workspace, tool cards, subagents, and pagination in one tour.'))
+  log.add(userMessage('preview-gallery-user', '## Preview tour\n\n- Show the **seeded workspace** and tool cards.\n- Include subagents and pagination.'))
   log.add({ type: 'step/start', data: { turn, step: 1 } })
   log.add(assistantMessage('preview-gallery-tools', turn, 1, [
     ...['', ' \t\n', VFS_EXAMPLE_REASONING[0], '', VFS_EXAMPLE_REASONING[1], '\n  ']
