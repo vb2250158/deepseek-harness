@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "checkedOn": "2026-11-23",
+  "checkedOn": "2026-12-07",
   "host": {
-    "version": "0.2.3-alpha.3",
+    "version": "0.2.3-alpha.4",
     "repository": "https://github.com/vb2250158/deepseek-harness",
     "source": "Fixed official-source Web export",
     "revisionEvidence": "host.version and candidateVerification describe the current source test target; productionAtLastVerification records the separately verified installation",
@@ -32,16 +32,18 @@
     "note": "This single CI image is separate from the local Windows reference build; it is not an OS compatibility matrix."
   },
   "candidateVerification": {
-    "hostVersion": "0.2.3-alpha.2",
-    "sourceRevisionEvidence": "Maintained master integrates the official 0.2.3-alpha.2 source. The workflow summary reports the tested maintained commit.",
-    "sourceWeb": "The Windows source Web workflow checks this candidate. Formal adoption requires a separate check of the selected plugin combination.",
+    "hostVersion": "0.2.3-alpha.4",
+    "sourceRevisionEvidence": "Maintained master integrates official commit da0d9842537f4ce472691d53ad9467eaa5a0b0a8. The workflow summary reports the tested maintained commit.",
+    "sourceWeb": "The Windows source Web workflow checks the current checkout. The selected 44-plugin combination also passed a separate local test with isolated data and test credentials.",
     "coverage": [
-      "Declared Windows x64, Node 24.22.3 and pnpm 11.28.5 target"
+      "Declared Windows x64, Node 24.22.3 and pnpm 11.28.5 target",
+      "Fixed plugin installation, authenticated Web startup, and orderly shutdown",
+      "DS Bot roster and chat panel in Chromium with a test session"
     ],
     "productionInstalled": false,
-    "selectedPluginCombinationVerified": false,
-    "guiVerified": false,
-    "note": "Source test target. Production status below is the last recorded verification."
+    "selectedPluginCombinationVerified": true,
+    "guiVerified": true,
+    "note": "Browser verification covers the isolated DS Bot panel and chat. The production record below remains historical."
   },
   "productionAtLastVerification": {
     "hostVersion": "0.2.2-rc.1",
