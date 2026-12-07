@@ -168,6 +168,6 @@ Blockquote 作为普通 prompt 文本传递，不携带 quote 元数据。本地
 <details>
 <summary>维护者工作上下文——点击展开</summary>
 
-无。
+Client TypeScript 项目引用 settings controller，因为生成的 `session/modelCatalog` 远端声明使用该包公开的模型目录类型。
 
 </details>

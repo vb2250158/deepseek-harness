@@ -5,6 +5,7 @@
  * @module @deepseek-ai/dsh-client-ui-goal/client/GoalEditDialog
  */
 
+import { useCallback } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { GoalEditDialogProps } from './slots.ts'
 import css from './GoalEditDialog.module.css'
@@ -17,6 +18,7 @@ import css from './GoalEditDialog.module.css'
 export function GoalEditDialog({ useGoalEditDialog, edit, submit, dismiss, t }: GoalEditDialogProps) {
   const state = useGoalEditDialog(s => s)
   const blank = state.draft.trim() === ''
+  const confirm = useCallback(() => { void submit() }, [submit])
   return (
     <Modal
       open={state.open}
@@ -34,7 +36,7 @@ export function GoalEditDialog({ useGoalEditDialog, edit, submit, dismiss, t }: 
             variant="primary"
             className={css.save}
             disabled={state.submitting || blank}
-            onClick={() => { void submit() }}
+            onClick={confirm}
           >
             {state.submitting ? t('action.saving') : t('action.save')}
           </Button>

@@ -170,6 +170,6 @@ No direct effect; model requests remain owned by the Agent and LLM packages.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-None.
+The Client TypeScript project references the settings controller because the generated `session/modelCatalog` remote declaration uses its public catalog types.
 
 </details>

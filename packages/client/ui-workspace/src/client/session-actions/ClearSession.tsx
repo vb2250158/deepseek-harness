@@ -1,5 +1,5 @@
 /** Confirmation for clearing a Session's durable messages and context. */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionClearProps, SessionClearTarget } from '../contract/slots.ts'
 import css from '../rows/WorkspaceBrowser.module.css'
@@ -18,15 +18,15 @@ function ClearForm({ target, clearHistory, dismissClear, t }:
 Pick<SessionClearProps, 'clearHistory' | 'dismissClear' | 't'> & { target: SessionClearTarget }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const close = () => { if (!pending) dismissClear() }
-  const confirm = () => {
+  const close = useCallback(() => { if (!pending) dismissClear() }, [dismissClear, pending])
+  const confirm = useCallback(() => {
     setPending(true)
     setError(null)
     clearHistory(target.sessionId).then(dismissClear).catch((reason: unknown) => {
       setPending(false)
       setError(reason instanceof Error ? reason.message : t('clearHistory.failed'))
     })
-  }
+  }, [clearHistory, dismissClear, t, target.sessionId])
   return (
     <Modal open onClose={close} closeLabel={t('close')}
       title={t('clearHistory.action')} description={t('clearHistory.description', { title: target.displayTitle })}
