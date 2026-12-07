@@ -30,6 +30,7 @@ import type {} from '@deepseek-ai/dsh-goal/client'
 // wire types: apiproxy's sessions contract declares it, and client-runtime's
 // api-remotes import already places it in every client program.
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { DraftCompletionOwnerProps } from '../contract/completion.ts'
 import type { ComposerBarProps, inputBarChildren } from '../contract/slots.ts'
 import { DraftEditor } from '../input/editor/DraftEditor.tsx'
 import { DraftCompletion } from '../input/editor/DraftCompletion.tsx'
@@ -363,13 +364,13 @@ export const InputBar = memo(function InputBar({
 
   // The no-session Workspace trigger: the resident editable div acts as the
   // picker trigger for keyboard users (no editor is bound in this state).
-  const onWorkspaceKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
+  const onWorkspaceKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>): void => {
     if (!workspaceTrigger) return
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       onRequestWorkspace()
     }
-  }
+  }, [onRequestWorkspace, workspaceTrigger])
 
   // A running composer keeps Stop while its draft is empty or the owner blocks
   // input; an actionable draft gets the busy Send action, delivered through
@@ -439,6 +440,10 @@ export const InputBar = memo(function InputBar({
     : canSteerQueue
       ? t('placeholder.steerQueue')
       : planActive ? t('placeholder.plan') : t('placeholder.default'))
+  const renderCompletionProvider = useCallback(
+    (owner: DraftCompletionOwnerProps) => renderSlot('conversation.input.completion', owner),
+    [renderSlot],
+  )
 
   return (
     <div className={clsx(css.root, variant === 'hero' && css.hero)}>
@@ -514,7 +519,7 @@ export const InputBar = memo(function InputBar({
             key={sessionId}
             editor={editor}
             enabled={editable && input.phase === 'plain' && !completionMenuOpen}
-            renderProvider={owner => renderSlot('conversation.input.completion', owner)}
+            renderProvider={renderCompletionProvider}
           />
         )}
         <div ref={rowRef} className={css.row}>

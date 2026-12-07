@@ -1,7 +1,9 @@
 /** Agent-free inspection of attached and stored Session prefixes. */
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type SessionHeader } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { describe, expect, it, vi } from 'vitest'
 import { createSessionTestController, testSessionPersistence } from './test-remote.ts'
@@ -38,6 +40,7 @@ describe('Session inspection', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(SessionStore)
+      await ctx.plugin(MemorySessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(AgentRegistry)
       const id = SessionId(`inspect-${mode}`)
@@ -46,7 +49,7 @@ describe('Session inspection', () => {
       const read = vi.fn(async () => ({ meta, events }))
       ctx.provide('sessionPersistence', testSessionPersistence(ctx, { list: async () => [meta], inspect: read }) as never)
       if (mode === 'attached') {
-        const session = ctx.sessions.create(id, { meta: { cwd: meta.cwd, createdAt: meta.createdAt } })
+        const session = await createLiveSession(ctx, { id, meta: { cwd: meta.cwd, createdAt: meta.createdAt } })
         session.append('turn/start', { turn: 1 })
       }
       const controller = await createSessionTestController(ctx, {

@@ -388,9 +388,7 @@ describe('SkillRegistry registry', () => {
     })
     const outcome = pending.then(
       () => 'resolved',
-      (error: unknown) => error instanceof Error && error.message === '[unrenderable thrown value]'
-        ? 'aborted'
-        : 'other-error',
+      (error: unknown) => error instanceof Error ? 'aborted' : 'other-error',
     )
     await started
     controller.abort(hostileReason)
@@ -708,6 +706,28 @@ describe('SkillRegistry registry', () => {
     expect(stable.listCalls).toBe(2)
   })
 
+  it('discovers a lookup in a non-local environment again on every read, keeping the host lookup cached', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const lookups: SkillLookupOptions[] = []
+    registerProvider(ctx, {
+      name: 'counting',
+      async list(options) {
+        lookups.push(options)
+        return [{ ...memorySkill('counted-skill', 'Counted', 10), provider: 'counting' }]
+      },
+      async get() {
+        return undefined
+      },
+    })
+    const remote = { cwd: '/srv/app', environment: 'build' }
+    expect(await ctx.skills.snapshot(remote)).toMatchObject({ complete: true, skills: [{ name: 'counted-skill' }] })
+    await ctx.skills.list(remote)
+    await ctx.skills.list({ cwd: '/srv/app' })
+    await ctx.skills.list({ cwd: '/srv/app' })
+    expect(lookups.map(options => options.environment)).toEqual(['build', 'build', undefined])
+  })
+
   it('keeps candidates from incomplete provider observations loadable without caching them', async () => {
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
@@ -733,6 +753,24 @@ describe('SkillRegistry registry', () => {
     expect((await ctx.skills.get('available-skill'))?.content).toBe('available-skill body.')
     expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['available-skill'])
     expect(listCalls).toBe(3)
+  })
+
+  it('keeps remote discovery independent of pending local work at the same cwd', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const local = Promise.withResolvers<SkillCandidate[]>()
+    const provider = new MemoryProvider([])
+    const list = vi.spyOn(provider, 'list')
+      .mockImplementation(options => options?.environment === undefined
+        ? local.promise
+        : Promise.resolve([memorySkill('remote', 'Remote', 10)]))
+    registerProvider(ctx, provider)
+    const pending = ctx.skills.list({ cwd: '/work' })
+    const remote = ctx.skills.list({ cwd: '/work', environment: 'remote' })
+    local.resolve([memorySkill('local', 'Local', 10)])
+    expect(await remote).toMatchObject([{ name: 'remote' }])
+    expect(await pending).toMatchObject([{ name: 'local' }])
+    expect(list).toHaveBeenCalledTimes(2)
   })
 
   it('shares concurrent discovery and lets each joining reader stop waiting', async () => {
@@ -852,8 +890,8 @@ describe('SkillRegistry registry', () => {
     await Promise.resolve()
     expect(observed).toBe(1)
     expect(warnings).toEqual([
-      'skills/change listener threw: Error: observer threw',
-      'skills/change listener rejected: Error: observer rejected',
+      'skills/change listener threw: observer threw',
+      'skills/change listener rejected: observer rejected',
     ])
 
     disposeThrowing()
@@ -1018,7 +1056,7 @@ describe('SkillRegistry registry', () => {
 
     await expect(ctx.skills.list()).resolves.toEqual([])
     expect(warnings).toEqual([
-      'skill provider "hostile-failure" skipped: [unrenderable thrown value]',
+      'skill provider "hostile-failure" skipped: {}',
     ])
   })
 

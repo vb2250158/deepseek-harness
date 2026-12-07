@@ -24,19 +24,21 @@ FactoryComponentPropsOf<'conversation.chat.user.row'>): ReactNode {
 
 /** Default row chrome; user-source decoration remains exclusive to durable user nodes. */
 type UserRowBodyProps = PropsRuntime<'conversation.chat.user.row.body'>
-  & PropsRenderSlots<'conversation.chat.user.before'> & PropsRenderFactories & PropsLocale<'chat'>
+  & PropsRenderSlots<'conversation.chat.user.before' | 'conversation.chat.user-actions'> & PropsRenderFactories & PropsLocale<'chat'>
 
 /**
  * Draw the default user row, admission markers, and message actions.
  * @param props - prepared contents, actual origin, source-decoration seat, and Chat locale.
  * @returns the default row with the shared content Factory.
  */
-export function UserRowBody({ origin, content, loadImage, facts, interactive, ellipsis, renderSlotChain, renderFactorySlot, t }:
+export function UserRowBody({ origin, content, loadImage, facts, interactive, ellipsis, renderSlotChain, renderSlot, renderFactorySlot, t }:
 UserRowBodyProps): ReactNode {
   const node = origin.kind === 'durable' ? origin.node : undefined
   const submission = origin.kind === 'submission' ? origin.submission : undefined
   const pending = origin.kind === 'pending-steering' || submission?.placement === 'steering'
   const time = node?.data.time ?? submission?.time
+  const extraActions = node?.kind === 'user' && node.data.messageId !== undefined
+    ? renderSlot('conversation.chat.user-actions', { messageId: node.data.messageId }) : null
   return (
     <div className={css.userRow}
       data-pending-steering={pending || undefined}
@@ -50,7 +52,7 @@ UserRowBodyProps): ReactNode {
         ...(interactive === undefined ? {} : { interactive }),
         ...(ellipsis === undefined ? {} : { ellipsis }),
       })}
-      <MessageIconActions text={content.text} clock="start" className={css.actions} t={t}
+      <MessageIconActions text={content.text} clock="start" className={css.actions} extraActions={extraActions} t={t}
         {...time === undefined ? {} : { time }} />
     </div>
   )

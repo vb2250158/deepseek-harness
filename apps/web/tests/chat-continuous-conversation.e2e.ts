@@ -328,8 +328,8 @@ describe('web e2e: continuous conversation grown through the composer', () => {
       expect(await toolRow.textContent()).toContain(spec.toolResultMarker)
       await expandOwningTurnProcess(page, toolRow)
       const disclosure = SHELL_TOOL === 'pwsh'
-        ? toolRow.locator('[data-expandable]').first()
-        : toolRow.locator('[data-sample="bash"]')
+        ? toolRow.locator('[data-disclosure-row][data-expandable]').first()
+        : toolRow.locator('[data-sample="bash"] [data-disclosure-row]')
       expect(await disclosure.getAttribute('aria-expanded')).toBe('false')
       await disclosure.click()
       await expect.poll(() => disclosure.getAttribute('aria-expanded'), { timeout: 10_000 }).toBe('true')

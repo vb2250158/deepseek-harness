@@ -15,7 +15,6 @@
     "src/catalog.ts",
     "src/commands.ts",
     "src/control.ts",
-    "src/file-references.ts",
     "src/history.ts",
     "src/history/controller.ts",
     "src/history/listener.ts",
@@ -32,6 +31,9 @@
   "references": [
     {
       "path": "../gateway/tsconfig.host.json"
+    },
+    {
+      "path": "../settings-controller"
     },
     {
       "path": "../../util/timeout"
@@ -55,7 +57,10 @@
       "path": "../../core/session"
     },
     {
-      "path": "../../context/file-reference"
+      "path": "../../core/session-data"
+    },
+    {
+      "path": "../../core/session-store"
     },
     {
       "path": "../../attachment/attachment"
@@ -80,9 +85,6 @@
     },
     {
       "path": "../../util/deque"
-    },
-    {
-      "path": "../../util/native-command"
     },
     {
       "path": "../../preset/agent-preset-registry"

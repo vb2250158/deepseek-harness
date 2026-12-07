@@ -12,6 +12,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-llm'
+import { errorMessage } from '@deepseek-ai/dsh-error'
 import { SkillError } from './error.ts'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { NamedEntries, ScopedLayers, scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
@@ -106,6 +107,11 @@ export type SkillRegistration = Omit<SkillDefinition, 'invocation' | 'provider'>
 export interface SkillLookupOptions {
   /** Workspace selector for the current lookup. */
   readonly cwd?: string | undefined
+  /**
+   * Handle of the non-local tool environment whose filesystem holds `cwd`; undefined for the host's own files.
+   * Providers read workspace-sensitive skills there and keep reading host-installed skills on the host.
+   */
+  readonly environment?: string | undefined
   /** Abort discovery or loading work for the current caller. */
   readonly signal?: AbortSignal | undefined
 }
@@ -255,7 +261,7 @@ export interface SkillProvider {
    * plugins register synchronously during `apply()`; remote initialization,
    * authentication, and discovery are awaited inside this method. Implementations
    * should settle promptly when `options.signal` aborts.
-   * @param options - lookup options; `cwd` selects workspace-sensitive skills and `signal` cancels work.
+   * @param options - lookup options; `cwd` and `environment` select workspace-sensitive skills and `signal` cancels work.
    * @returns provider candidates as a complete-array shorthand, or an explicit
    *   observation when usable candidates came from incomplete discovery.
    */
@@ -263,7 +269,7 @@ export interface SkillProvider {
   /**
    * Load a complete skill body for a previously listed candidate.
    * @param candidate - the winning candidate originally returned by this provider.
-   * @param options - lookup options; `cwd` selects workspace-sensitive skills and `signal` cancels work.
+   * @param options - lookup options; `cwd` and `environment` select workspace-sensitive skills and `signal` cancels work.
    * @returns the full skill body, or `undefined` if it is no longer loadable.
    */
   readonly get: (candidate: SkillCandidate, options: SkillLookupOptions) => Promise<SkillDefinition | undefined>
@@ -483,7 +489,8 @@ export class SkillRegistry extends Service {
    * model or user invocation policy at their operational boundary. Lookup
    * options and provider candidates are readonly same-process values borrowed
    * throughout discovery.
-   * @param options - view options; `scope` selects the viewing agent's layers, `cwd` selects project roots, and `signal` cancels discovery.
+   * @param options - view options; `scope` selects the viewing agent's layers, `cwd` and `environment` select project roots, and
+   *   `signal` cancels discovery. A lookup that names an `environment` is never served from or stored in the catalog cache.
    * @returns all sorted winning summaries.
    */
   async list(options: SkillViewOptions = {}): Promise<SkillSummary[]> {
@@ -494,7 +501,8 @@ export class SkillRegistry extends Service {
    * Observe the current invocation-neutral catalog and whether discovery completed within a stable revision.
    * Incomplete observations are never cached, allowing consumers to retain last-good state and
    * retry on their next request boundary.
-   * @param options - view options; `scope` selects the viewing agent's layers, `cwd` selects project roots, and `signal` cancels discovery.
+   * @param options - view options; `scope` selects the viewing agent's layers, `cwd` and `environment` select project roots, and
+   *   `signal` cancels discovery. A lookup that names an `environment` is never served from or stored in the catalog cache.
    * @returns sorted summaries plus discovery-completeness state.
    */
   async snapshot(options: SkillViewOptions = {}): Promise<SkillCatalogSnapshot> {
@@ -513,7 +521,7 @@ export class SkillRegistry extends Service {
    * loading so an uncooperative provider cannot hang the caller.
    * @param name - kebab-case skill name.
    * @param options - view options; `scope` selects the viewing agent's layers,
-   *   `cwd` selects workspace-sensitive skills, and `signal` cancels work.
+   *   `cwd` and `environment` select workspace-sensitive skills, and `signal` cancels work.
    * @returns the full skill, including body content, or `undefined`.
    */
   async get(name: string, options: SkillViewOptions = {}): Promise<SkillDefinition | undefined> {
@@ -540,33 +548,11 @@ export class SkillRegistry extends Service {
     let attempt = 1
     while (true) {
       const revision = this.revision
-      // The chain is part of the key rather than assumed stable: a blank-session
-      // recompose re-parents an existing scope without touching this registry,
-      // and only a chain-bearing key makes the next read see the new preset.
-      const key = this.collectCacheKey(options.cwd, scopeChainOf(options.scope))
-      const cached = this.collectCache.get(key)
-      if (cached?.merged !== undefined) return { entries: cached.merged, cacheable: true }
-
-      const pending = this.pendingCatalogs.get(key)
-      let result: CollectResult
-      if (pending?.revision === revision && !pending.signal?.aborted) {
-        try {
-          result = await waitWithAbort(pending.result, options.signal)
-        } catch (error) {
-          throwIfAborted(options.signal)
-          if (!pending.signal?.aborted) throw error
-          // The provider borrows the first lookup's options. A surviving reader retries with its own signal.
-          continue
-        }
-      } else {
-        const owned = { revision, signal: options.signal, result: this.discoverCatalog(options, key, revision, cached) }
-        this.pendingCatalogs.set(key, owned)
-        try {
-          result = await owned.result
-        } finally {
-          if (this.pendingCatalogs.get(key) === owned) this.pendingCatalogs.delete(key)
-        }
-      }
+      // Non-local files have no watcher. Their observations stay independent of local discovery.
+      const result = options.environment === undefined
+        ? await this.collectLocal(options, revision)
+        : await this.collectFresh(options, new Map())
+      if (result === undefined) continue
       throwIfAborted(options.signal)
       if (revision !== this.revision) {
         if (attempt < MAX_COLLECT_ATTEMPTS) {
@@ -576,6 +562,33 @@ export class SkillRegistry extends Service {
         return { entries: result.entries, cacheable: false }
       }
       return result
+    }
+  }
+
+  private async collectLocal(options: SkillViewOptions, revision: number): Promise<CollectResult | undefined> {
+    // Recomposing a blank session can re-parent its scope without invalidating this registry.
+    const key = this.collectCacheKey(options.cwd, scopeChainOf(options.scope))
+    const cached = this.collectCache.get(key)
+    if (cached?.merged !== undefined) return { entries: cached.merged, cacheable: true }
+
+    const pending = this.pendingCatalogs.get(key)
+    if (pending?.revision === revision && !pending.signal?.aborted) {
+      try {
+        return await waitWithAbort(pending.result, options.signal)
+      } catch (error) {
+        throwIfAborted(options.signal)
+        if (!pending.signal?.aborted) throw error
+        // The first reader owns the provider's signal. A surviving reader retries with its own.
+        return undefined
+      }
+    }
+
+    const owned = { revision, signal: options.signal, result: this.discoverCatalog(options, key, revision, cached) }
+    this.pendingCatalogs.set(key, owned)
+    try {
+      return await owned.result
+    } finally {
+      if (this.pendingCatalogs.get(key) === owned) this.pendingCatalogs.delete(key)
     }
   }
 
@@ -914,15 +927,6 @@ function toError(error: unknown): Error {
     // A hostile proxy may throw during instanceof; fall through to the total renderer.
   }
   return new Error(errorMessage(error))
-}
-
-/** Render an arbitrary provider failure without letting coercion escape containment. */
-function errorMessage(error: unknown): string {
-  try {
-    return String(error)
-  } catch {
-    return '[unrenderable thrown value]'
-  }
 }
 
 export default SkillRegistry

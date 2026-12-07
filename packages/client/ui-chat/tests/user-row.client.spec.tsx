@@ -33,7 +33,10 @@ describe('shared user-row presentation', () => {
       }, UserRow)
       ctx.slots.inject('conversation.chat.user.row.body', () => ctx.slots.register({
         name: 'conversation.chat.user.row.body', locale: 'chat',
-        children: { 'conversation.chat.user.before': { kind: 'chain', scope: 'session' } },
+        children: {
+          'conversation.chat.user.before': { kind: 'chain', scope: 'session' },
+          'conversation.chat.user-actions': { kind: 'list', scope: 'session' },
+        },
       }, UserRowBody))
       ctx.slots.inject('conversation.chat.user.row.body', () => ctx.slots.register({
         name: 'conversation.chat.user.row.body', priority: -10,

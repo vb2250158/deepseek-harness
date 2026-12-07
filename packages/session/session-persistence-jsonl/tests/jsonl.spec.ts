@@ -8,7 +8,7 @@ import * as fileSystem from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { scheduler } from 'node:timers/promises'
-import { SESSION_FORMAT_VERSION, Session, SessionLogOffset, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -23,7 +23,8 @@ import {
 import { runLiveWritePathContract } from '../../session-persistence/tests/live-write-contract.ts'
 import { LIVE_WRITE_BATCH_MAX_DELAY_MS, type JsonlSessionHandle, type JsonlHandleStorage } from '../src/storage.ts'
 import { JsonlGenerationSourceChangedError } from '../src/generation.ts'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 
 const statRace = vi.hoisted(() => ({
   path: undefined as string | undefined,
@@ -43,8 +44,9 @@ const readdirFailure = vi.hoisted(() => ({
 }))
 
 /**
- * While active, every `readdir` and `stat` waits `delayMs`, records how many
- * such calls overlap, and fails with the error registered for its path.
+ * While active, `readdir` and `stat` wait `delayMs`, track overlapping calls,
+ * and fail with any error registered for their path. Only `readdir` records
+ * its path in `directoryReads`.
  */
 const listingProbe = vi.hoisted(() => ({
   active: false,
@@ -52,6 +54,7 @@ const listingProbe = vi.hoisted(() => ({
   inFlight: 0,
   maxInFlight: 0,
   pause: undefined as ((path: string) => Promise<void>) | undefined,
+  directoryReads: [] as string[],
   failures: new Map<string, Error>(),
 }))
 
@@ -127,7 +130,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }
     }) as typeof actual.readFile,
     readdir: (async (...args: Parameters<typeof actual.readdir>) => {
-      if (listingProbe.active) return probeListingRead(String(args[0]), () => actual.readdir(...args))
+      if (listingProbe.active) {
+        const path = String(args[0])
+        listingProbe.directoryReads.push(path)
+        return probeListingRead(path, () => actual.readdir(...args))
+      }
       if (String(args[0]) === readdirFailure.path && readdirFailure.error !== undefined) {
         throw readdirFailure.error
       }
@@ -375,6 +382,7 @@ runLiveWritePathContract('jsonl', LIVE_WRITE_BATCH_MAX_DELAY_MS, async () => {
     const ctx = new Context()
     liveContexts.push(ctx)
     await ctx.plugin(SessionStore)
+    await ctx.plugin(MemorySessionDataService)
     await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
     return ctx
   }
@@ -1571,23 +1579,21 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
   it('replaces one Session history under the same ID after its writer releases ownership', async () => {
     const store = ctx.sessionPersistence
     const header = meta('clear-history', root)
+    await ctx.plugin(MemorySessionDataService)
+    const nextHeader = { ...header, createdAt: header.createdAt + 1 }
+    const result = await createUnpublishedSession(ctx, { id: header.id, header: nextHeader })
+    result.append('session/history-cleared', { startsConversation: true }, { ignorable: true })
     const writer = await store.create(header)
     await writer.append(oneTurnLog())
-    const build = vi.fn(({ meta: current }: { meta: SessionHeader }) => {
-      const result = Session.create(current.id, undefined, { ...current, createdAt: current.createdAt + 1 })
-      result.append('session/history-cleared', { startsConversation: true }, { ignorable: true })
-      return result
-    })
+    const build = vi.fn(() => result)
     await expect(store.clearHistory!(header.id, build)).rejects.toThrow('active write handle')
     expect(build).not.toHaveBeenCalled()
     await writer.close()
     const previous = await store.stat(header.id)
     await expect(store.clearHistory!(header.id, () => { throw new Error('replacement refused') })).rejects.toThrow('replacement refused')
-    await expect(store.clearHistory!(header.id, ({ meta: current }) => {
-      const invalid = Session.create(current.id, undefined, { ...current, createdAt: current.createdAt + 1 })
-      invalid.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-      return invalid
-    })).rejects.toThrow('turn/end does not match the open turn')
+    const invalid = await createUnpublishedSession(ctx, { id: header.id, header: nextHeader })
+    invalid.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await expect(store.clearHistory!(header.id, () => invalid)).rejects.toThrow('turn/end does not match the open turn')
     expect((await store.stat(header.id))?.revision).toBe(previous?.revision)
     await store.clearHistory!(header.id, build)
     const next = await store.stat(header.id)
@@ -3343,6 +3349,7 @@ describe('JsonlSessionPersistence listing concurrency', () => {
     listingProbe.delayMs = 0
     listingProbe.inFlight = 0
     listingProbe.maxInFlight = 0
+    listingProbe.directoryReads.length = 0
     listingProbe.failures.clear()
     await listingCtx.fiber.dispose()
     await rm(listingRoot, { recursive: true, force: true })
@@ -3381,6 +3388,24 @@ describe('JsonlSessionPersistence listing concurrency', () => {
 
     expect(listingProbe.maxInFlight).toBe(2)
     for (const listing of listings) expect(listing.map(s => s.header.id).sort()).toEqual(expected)
+  })
+
+  it('reads the root, each project, and each Session directory once in a cold listing', async () => {
+    await seed('/work-a', ['once-a1', 'once-a2'])
+    await seed('/work-b', ['once-b1'])
+    const projects = await directoriesOf(listingRoot)
+    const sessions = (await Promise.all(projects.map(directoriesOf))).flat()
+    const directories = [listingRoot, ...projects, ...sessions]
+    const cold = new Context()
+    try {
+      await cold.plugin(JsonlSessionPersistence, { root: listingRoot, compression: 'none', listConcurrency: 2 })
+      listingProbe.active = true
+      expect((await cold.sessionPersistence.list()).map(s => s.header.id).sort()).toEqual(['once-a1', 'once-a2', 'once-b1'])
+      listingProbe.active = false
+    } finally {
+      await cold.fiber.dispose()
+    }
+    expect(listingProbe.directoryReads.filter(path => directories.includes(path)).sort()).toEqual([...directories].sort())
   })
 
   it('reports the failure a sequential traversal would reach first', async () => {

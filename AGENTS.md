@@ -10,6 +10,12 @@ DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.
 
 本维护 fork 只验证 [tested-environment.json](tested-environment.json) 声明的当前宿主和运行环境，不维护旧宿主、多运行时或跨平台兼容矩阵。测试范围及社区反馈处理见[测试策略](docs/testing.md)。
 
+## Coding standards
+
+**Read and follow [DSH Core Guidelines](docs/core-guidelines/README.md) when writing code.**
+
+Read [docs/defensive-patterns/README.md](docs/defensive-patterns/README.md) before changing a package surface, remote service, client component or state, conversation or Session behavior, or lifecycle, concurrency, subprocess, and teardown code. Apply its [review principles](docs/defensive-patterns/README.md#why-these-rules) at the owning boundary, reusing established typed guarantees.
+
 ## Pre-stable APIs and released Session data
 
 Public APIs are pre-stable; update every consumer. Follow [version/status](docs/session-format-status.md) and [type acknowledgements](docs/cookbook/reviewing-persistence-type-changes.md). [Adjacent migration](.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.md) may add a version-named successor while preserving committed generations as immutable history; runtime compatibility follows the declared reader policy. SQLite uses monotonic `SCHEMA_VERSION`.
@@ -178,10 +184,6 @@ Real-API tests/demos read `DEEPSEEK_API_KEY`, optional `DEEPSEEK_BASE_URL`, and 
 - **PR descriptions:** write and update every PR description with [dsh-pr-description](.agents/skills/dsh-pr-description/SKILL.md).
 - TODO markers: `FIXME`/`TODO`/`XXX` by urgency ([semantics](docs/development.md)).
 - Files end with exactly one trailing newline; pre-commit and CI gate it with `git diff --check`.
-
-## Boundary-owned validation
-
-Read [docs/defensive-patterns/README.md](docs/defensive-patterns/README.md) before changing a package surface, remote service, client component or state, conversation or Session behavior, or lifecycle, concurrency, subprocess, and teardown code. Apply its [review principles](docs/defensive-patterns/README.md#why-these-rules) at the owning boundary, reusing established typed guarantees.
 
 ## Type safety and documentation
 

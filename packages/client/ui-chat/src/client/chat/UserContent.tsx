@@ -1,5 +1,5 @@
 /** Reusable user contents inside a caller-owned message row. */
-import { Fragment, useMemo } from 'react'
+import { Fragment, useCallback, useMemo } from 'react'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { fileExtension, FileTypeIcon, fileSizeText, JsonBlock, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { markdownLabels } from '../markdown-labels.ts'
@@ -17,7 +17,7 @@ export function UserContent({ content, loadImage, facts, interactive = false, el
 FactoryComponentPropsOf<'conversation.chat.user.content'>) {
   const { text, attachments, extraBlocks, referenceLabels = EMPTY_LABELS } = content
   const compactImages = attachments.length > 1
-  const truncated = (total: number): string => t('json.truncated', { total })
+  const truncated = useCallback((total: number): string => t('json.truncated', { total }), [t])
   const showBubble = text !== '' || extraBlocks.length > 0
   const labels = useMemo(() => markdownLabels(t), [t])
   return (

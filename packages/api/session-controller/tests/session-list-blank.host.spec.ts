@@ -16,11 +16,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import {
+  MemorySessionDataService, createLiveSession, createUnpublishedSession, mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
+} from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -44,7 +48,9 @@ async function harness(
   listDiscoveryCacheMs = 0,
 ): Promise<{ ctx: Context; remote: TestSessionRemote; attach: (session: Session) => Promise<void> }> {
   const ctx = new Context()
+  ownedContexts.add(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   return {
@@ -80,7 +86,7 @@ async function listBlank(remote: TestSessionRemote, id: string): Promise<boolean
 describe('summary blank = conversation not started', () => {
   it('publishes opted-in command activity without a turn or model message', async () => {
     const { ctx, remote, attach } = await harness()
-    const session = ctx.sessions.create()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('blank-command-activity') })
     await attach(session)
     const added: SessionSummary[] = []
     ctx.on('api-session/added', (summary) => { added.push(summary) })
@@ -98,7 +104,7 @@ describe('summary blank = conversation not started', () => {
 
   it('reuses paged discovery across agent availability and conversation activity while serving fresh summaries', async () => {
     const { ctx, remote, attach } = await harness(120_000)
-    const session = ctx.sessions.create()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('blank-cached-discovery') })
     const discover = vi.spyOn(ctx.sessionQuery, 'listSessions')
     const repair = vi.spyOn(ctx.sessionQuery, 'filterSessions')
     const first = await remote.list({ paged: true })
@@ -116,7 +122,7 @@ describe('summary blank = conversation not started', () => {
 
   it('standalone events (command lifecycle, plan/mode, title) keep the session blank', async () => {
     const { ctx, remote, attach } = await harness()
-    const session = ctx.sessions.create()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('blank-standalone-events') })
     await attach(session)
     expect(await listBlank(remote, session.id)).toBe(true)
     appendStandalone(session)
@@ -125,7 +131,7 @@ describe('summary blank = conversation not started', () => {
 
   it('the first turn clears blank', async () => {
     const { ctx, remote, attach } = await harness()
-    const session = ctx.sessions.create()
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('blank-first-turn') })
     await attach(session)
     appendStandalone(session)
     session.append('turn/start', { turn: 0 })
@@ -138,7 +144,9 @@ describe('summary blank = conversation not started', () => {
  * cache, whose creation checkpoint would otherwise compute every unit before
  * the Session Controller observes the published Session.
  */
-async function resumeHarness(listDiscoveryCacheMs = 0): Promise<{ ctx: Context; remote: TestSessionRemote; cwd: string }> {
+async function resumeHarness(
+  listDiscoveryCacheMs = 0,
+): Promise<{ ctx: Context; memoryCtx: Context; remote: TestSessionRemote; cwd: string }> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-list-blank-'))
   ownedRoots.add(root)
   const ctx = new Context()
@@ -147,12 +155,15 @@ async function resumeHarness(listDiscoveryCacheMs = 0): Promise<{ ctx: Context; 
   await ctx.plugin(JsonlSessionPersistence, { root })
   const remote = await createSessionTestRemote(ctx, { listDiscoveryCacheMs, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: root })
   await mountAgentLoopTestHarness(ctx)
-  return { ctx, remote, cwd: root }
+  const memoryCtx = new Context()
+  ownedContexts.add(memoryCtx)
+  await memoryCtx.plugin(MemorySessionDataService)
+  return { ctx, memoryCtx, remote, cwd: root }
 }
 
 /** Store one Session through persistence so a later resume seeds it from disk. */
-async function storeSession(ctx: Context, id: SessionId, cwd: string, events: readonly SessionEvent[]): Promise<void> {
-  const prepared = ctx.sessions.prepare(id, { meta: { cwd } })
+async function storeSession(ctx: Context, memoryCtx: Context, id: SessionId, cwd: string, events: readonly SessionEvent[]): Promise<void> {
+  const prepared = await createUnpublishedSession(memoryCtx, { id, meta: { cwd } })
   const handle = await ctx.sessionPersistence.create(prepared.header)
   await handle.append(events)
   await handle.close()
@@ -182,11 +193,11 @@ async function resumeAndObserve(ctx: Context, remote: TestSessionRemote, id: Ses
 
 describe('resumed Session summaries', () => {
   it('discovers an offline import on explicit refresh and an attached Session immediately', async () => {
-    const { ctx, remote, cwd } = await resumeHarness(120_000)
+    const { ctx, memoryCtx, remote, cwd } = await resumeHarness(120_000)
     const list = (fresh = false) => remote.list({ paged: true, fresh })
     expect(await list()).toMatchObject({ ok: true, value: { items: [] } })
     const id = brandString<SessionId>('offline-import')
-    await storeSession(ctx, id, cwd, configurationEvents)
+    await storeSession(ctx, memoryCtx, id, cwd, configurationEvents)
     expect(await list()).toMatchObject({ ok: true, value: { items: [] } })
     expect(await list(true)).toMatchObject({ ok: true, value: { items: [{ sessionId: id, agentAvailable: false }] } })
     const discover = vi.spyOn(ctx.sessionQuery, 'listSessions')
@@ -199,10 +210,10 @@ describe('resumed Session summaries', () => {
   })
 
   it('cold-reads opted-in commands as conversations and keeps prompt recency empty', async () => {
-    const { ctx, remote, cwd } = await resumeHarness()
+    const { ctx, memoryCtx, remote, cwd } = await resumeHarness()
     const id = 'session-resumed-command' as SessionId
     const activityAt = Date.now() + 60_000
-    await storeSession(ctx, id, cwd, [
+    await storeSession(ctx, memoryCtx, id, cwd, [
       ...configurationEvents,
       { type: 'command/run', seq: SessionSeq(3), time: activityAt,
         data: { commandId: brandString<CommandId>('cold-command'), name: 'conversation', source: { kind: 'user' }, startsConversation: true } },
@@ -217,9 +228,9 @@ describe('resumed Session summaries', () => {
   })
 
   it('publish a turnless resumed Session as blank', async () => {
-    const { ctx, remote, cwd } = await resumeHarness()
+    const { ctx, memoryCtx, remote, cwd } = await resumeHarness()
     const id = 'session-resumed-blank' as SessionId
-    await storeSession(ctx, id, cwd, configurationEvents)
+    await storeSession(ctx, memoryCtx, id, cwd, configurationEvents)
 
     const { added, listed } = await resumeAndObserve(ctx, remote, id)
 
@@ -229,9 +240,9 @@ describe('resumed Session summaries', () => {
   })
 
   it('publish a resumed conversation as non-blank', async () => {
-    const { ctx, remote, cwd } = await resumeHarness()
+    const { ctx, memoryCtx, remote, cwd } = await resumeHarness()
     const id = 'session-resumed-conversation' as SessionId
-    await storeSession(ctx, id, cwd, [
+    await storeSession(ctx, memoryCtx, id, cwd, [
       ...configurationEvents,
       { type: 'turn/start', seq: SessionSeq(3), time: 4, data: { turn: 1 } },
       {
@@ -250,10 +261,10 @@ describe('resumed Session summaries', () => {
   })
 
   it('publish a resumed conversation with its last prompt time from the first frame', async () => {
-    const { ctx, remote, cwd } = await resumeHarness()
+    const { ctx, memoryCtx, remote, cwd } = await resumeHarness()
     const id = 'session-resumed-recency' as SessionId
     const promptAt = Date.now() + 60_000
-    await storeSession(ctx, id, cwd, [
+    await storeSession(ctx, memoryCtx, id, cwd, [
       ...configurationEvents,
       { type: 'turn/start', seq: SessionSeq(3), time: promptAt, data: { turn: 1 } },
       {

@@ -9,7 +9,9 @@ import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { Session, isConversationActivityEvent, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, isConversationActivityEvent, SessionLogOffset, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session as StoredSession } from '@deepseek-ai/dsh-session-store'
 import { SessionAlreadyOwnedError, SessionFormatUnsupportedError, SessionPersistenceNotFoundError, type SessionInspection } from '@deepseek-ai/dsh-session-persistence'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
@@ -335,11 +337,15 @@ export class ApiSessionAgentController {
           throw historyBusy('the session changed before the reset')
         }
         if (this.ctx.sessions.get(sessionId) !== undefined) throw historyBusy('the session reopened before the reset')
-        const replacement = Session.create(sessionId, undefined, {
+        const header = buildSessionHeader(sessionId, {
           ...meta,
           createdAt: Math.max(Date.now(), meta.createdAt + 1),
           isSeeded: false,
         })
+        const replacement = StoredSession.fromData(
+          new ArraySessionData({ header, inheritedEventCount: SessionLogOffset(0), events: [] }),
+          { mode: 'create' },
+        )
         appendResetSettings(replacement, events)
         replacement.append('session/history-cleared', { startsConversation: true }, { ignorable: true })
         return replacement

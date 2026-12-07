@@ -13,13 +13,15 @@ import { UserRowBody } from '../src/client/chat/UserRow.tsx'
  * @param renderFactorySlot - fixture Factory dispatcher.
  * @param t - Chat translation seat.
  * @param renderSlotChain - source-decoration fixture renderer.
+ * @param renderSlot - user-action fixture renderer.
  * @returns the production row with explicit fixture seats.
  */
 export function renderUserRowFixture(input: UserRowInput,
   renderFactorySlot: PropsRenderFactories['renderFactorySlot'], t: PropsLocale<'chat'>['t'],
   renderSlotChain: PropsRenderSlots<'conversation.chat.user.before'>['renderSlotChain'] = () => null,
+  renderSlot: PropsRenderSlots<'conversation.chat.user-actions'>['renderSlot'] = () => null,
 ) {
-  return createElement(UserRowBody, { ...input, renderFactorySlot, renderSlotChain, t } as ComponentProps<typeof UserRowBody>)
+  return createElement(UserRowBody, { ...input, renderFactorySlot, renderSlotChain, renderSlot, t } as ComponentProps<typeof UserRowBody>)
 }
 
 /**

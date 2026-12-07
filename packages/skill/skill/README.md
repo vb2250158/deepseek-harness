@@ -91,7 +91,7 @@ The registry is host+per-scope layered, the shape the tools registry established
 
 ### Catalog collection
 
-A read (`list` or `snapshot`) collects runtime skills and provider candidates in registration order. The registry validates candidates, deduplicates each layer, merges the layers, and sorts summaries by name. Concurrent reads of the same cwd, scope chain, and revision share discovery. Joining readers can cancel independently. If the first lookup is cancelled, remaining readers retry with their own lookup options. Each cwd and scope chain retains complete provider observations and, when all providers succeeded, the merged catalog. A lookup retries once if the revision changes during discovery. A second change yields an incomplete result without publishing the in-flight observations.
+A read (`list` or `snapshot`) collects runtime skills and provider candidates in registration order. The registry validates candidates, deduplicates each layer, merges the layers, and sorts summaries by name. Concurrent local reads of the same cwd, scope chain, and revision share discovery. Joining readers can cancel independently. If the first lookup is cancelled, remaining readers retry with their own lookup options. Each local cwd and scope chain retains complete provider observations and, when all providers succeed, the merged catalog. The cache holds up to `collectCacheMaxEntries` such combinations. A lookup with an `environment` discovers the skills afresh on that machine because providers watch local files only. A lookup retries once if the revision changes during discovery. A second change yields an incomplete result without publishing the in-flight observations.
 
 ### Loading and staleness
 

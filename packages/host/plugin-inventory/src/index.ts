@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-app-boot'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 // Typert-generated ./typert and ./remote artifacts import Zod at runtime.
 import type {} from 'zod'
+import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import type {
   AgentPresetPluginGroup,
   PluginEntryId,
@@ -85,16 +86,19 @@ export default PluginInventoryGateway
 
 /** Read current Loader entries and optional preset compositions.
  * @param ctx Context with the Loader service.
- * @param options Omit preset diagnostics when the caller only consumes Loader entries.
- * @returns Current inventory with optional display metadata and no separate runtime cache.
+ * @param options Metadata lookup and whether to load preset diagnostics.
+ * @returns Current entry states, read from the Loader on every call, with optional display metadata.
  */
-export async function readPluginInventory(ctx: Context, options: { includeAgentPresets?: boolean } = {}): Promise<PluginInventorySnapshot> {
+export async function readPluginInventory(
+  ctx: Context,
+  options: { includeAgentPresets?: boolean; metaOf?: (specifier: string, parentURL: string) => PluginLocalizedMeta | undefined } = {},
+): Promise<PluginInventorySnapshot> {
+  const metaOf = options.metaOf ?? ((specifier, parentURL) => ctx.get('pluginPackages')?.metaOf(specifier, parentURL))
   const entries: PluginInventoryEntry[] = []
-  const packages = ctx.get('pluginPackages')
   for (const entry of ctx.loader.entries()) {
     if (entry.options.group) continue
     const base = entry.parent.tree.ctx.baseUrl
-    const meta = base === undefined ? undefined : packages?.metaOf(entry.options.name, base)
+    const meta = base === undefined ? undefined : metaOf(entry.options.name, base)
     const fiber = entry.fiber
     const fiberPhase = fiber === undefined ? null : FIBER_PHASE[fiber.state]
     let diagnostic: string | undefined
@@ -117,7 +121,7 @@ export async function readPluginInventory(ctx: Context, options: { includeAgentP
     composition => ({
       ...composition,
       rows: composition.rows.map(({ fiberState, ...row }) => {
-        const meta = ctx.baseUrl === undefined ? undefined : packages?.metaOf(row.moduleName, ctx.baseUrl)
+        const meta = ctx.baseUrl === undefined ? undefined : metaOf(row.moduleName, ctx.baseUrl)
         return {
           ...row,
           fiberPhase: fiberState === undefined ? null : FIBER_PHASE[fiberState],

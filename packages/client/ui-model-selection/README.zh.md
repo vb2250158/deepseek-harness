@@ -41,7 +41,7 @@ DeepSeek 账号和 API Key 路由显示为独立提供方分组，各自展示�
 
 composer 菜单中的模型名称和推理等级均使用 400（regular）字重，包括选中项。搜索框沿用 command 弹窗的紧凑样式，在浅／深色主题下均保持背景和边框透明，不显示前置图标，占位文字使用 caption 色。主指针精度较低的设备使用 16px 搜索文字，避免 Safari 聚焦缩放；精细指针设备保留 12px。搜索内容非空时显示清除按钮；点击后恢复完整列表，并将焦点留在搜索框。
 
-两个入口均按提供方分组，DeepSeek 账号排第一，DeepSeek API 排第二，第三方提供方保持目录原有顺序。两者采用 [ui-primitives](../ui-primitives/README.zh.md#understand-the-implementation) 异步观察的共享吸顶标题：原位透明，仅吸顶时使用主题的 94% 不透明填充，macOS 桌面端以外使用 `md` 圆角。composer 菜单只显示模型与推理强度名称。导航箭头与关联的模型或推理强度值使用相同的前景色。`/model` 弹窗以提供方名称作为分组标题、模型名称作为选项行，不在每行重复提供方，也不显示目录说明。搜索占位文字、无匹配提示和空目录提示与 composer 模型菜单共用同一组本地化文案。弹窗应用所选模型的默认推理强度；composer 随后可以选择任一已公布的推理强度。适配器没有推理元数据时不显示 Effort 行；不存在任意推理强度输入。
+两个入口均按提供方分组，DeepSeek 账号排第一，DeepSeek API 排第二，第三方提供方保持目录原有顺序。两者采用 [ui-primitives](../ui-primitives/README.zh.md#understand-the-implementation) 异步观察的共享吸顶标题：原位透明，仅吸顶时使用主题的 94% 不透明填充，macOS 桌面端以外使用 `md` 圆角。composer 菜单只显示模型与推理强度名称。对 DeepSeek 账号和 DeepSeek API 两个提供方，菜单不列出 `off`，除非它是模型的默认强度，因为关闭思考的对话效果不好；已保存的 `off` 仍在触发按钮上显示名称。导航箭头与关联的模型或推理强度值使用相同的前景色。`/model` 弹窗以提供方名称作为分组标题、模型名称作为选项行，不在每行重复提供方，也不显示目录说明。搜索占位文字、无匹配提示和空目录提示与 composer 模型菜单共用同一组本地化文案。弹窗应用所选模型的默认推理强度；composer 随后可以选择任一已公布的推理强度。适配器没有推理元数据时不显示 Effort 行；不存在任意推理强度输入。
 
 展开的控件无法排在同一行时，composer 将模型与推理强度文字替换为模型图标；空间足够后恢复文字。触发器的无障碍名称、提示和菜单仍提供完整选择。
 
@@ -75,7 +75,7 @@ composer 菜单中的模型名称和推理等级均使用 400（regular）字重
 
 composer 的 `ModelSelect` 与 `/model` 选项构建器共用[提供方排序](src/client/provider-order.ts)，两个搜索框均在每个提供方内使用共享的[文本搜索](../../util/text-search/README.zh.md)。命令通过 [popupSelect API](../ui-commands/README.zh.md#use-this-package) 提供可选分组；两个入口均使用 `MenuGroup`，并在渲染分组变化时重建其吸顶观察器。命令弹窗撑满 composer 浮层，按钮则保留紧凑菜单。
 
-composer 与 `/model` 共用 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级 `ModelDirectory`。两个入口都通过 `session.modelCatalog` 加载共享的 Host 模型目录。普通会话通过 `session.selectModel` 提交。本地可继续子会话通过 `subagents.selectModelByUser` 提交，并读取自身的 `modelSelection` 投影。一次性子会话不提供选择入口。目录立即显示提交中的选择。回执含会话日志游标时，目录保留该确认选择，直到投影追上游标。拒绝时恢复最近确认的选择。重连时清除旧连接的待处理提交与回执。目录随会话作用域释放。首次连接或首次挂载普通会话时加载共享目录。转发的 `llm/adapters-updated`、`llm/models-updated`、`settings/document-updated` 和凭据更新事件会刷新目录。
+composer 与 `/model` 共用 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级 `ModelDirectory`。两个入口都通过 `models.catalog` 加载共享的 Host 模型目录。普通会话通过 `session.selectModel` 提交。本地可继续子会话通过 `subagents.selectModelByUser` 提交，并读取自身的 `modelSelection` 投影。一次性子会话不提供选择入口。目录立即显示提交中的选择。回执含会话日志游标时，目录保留该确认选择，直到投影追上游标。拒绝时恢复最近确认的选择。重连时清除旧连接的待处理提交与回执。目录随会话作用域释放。首次连接或首次挂载普通会话时加载共享目录。转发的 `llm/adapters-updated`、`llm/models-updated`、`settings/document-updated` 和凭据更新事件会刷新目录。
 
 两个入口都订阅 Session control 流上的 `modelSelection` 更新。冷态子代理的选择通过短暂恢复的子级 Agent 记录，因此每个已打开的 Client 都能收到，无需再次请求投影。释放或重连会使待完成的选择失效。
 
