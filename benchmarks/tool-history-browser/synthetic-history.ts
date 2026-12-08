@@ -10,6 +10,10 @@ import type {} from '@deepseek-ai/dsh-session-title'
 export const HISTORY_TURNS = 120
 const TOOL_STEPS = 4
 const TOOLS_PER_STEP = 4
+/** A latest turn that exceeds the former opening limit on its own. */
+export const OPENING_TOOL_STEPS = 16
+/** Tool results in the expanded latest turn. */
+export const OPENING_TOOL_RESULTS = OPENING_TOOL_STEPS * TOOLS_PER_STEP
 /** Tool results in the whole history. */
 export const TOOL_RESULTS = HISTORY_TURNS * TOOL_STEPS * TOOLS_PER_STEP
 /** Identity private to each isolated scaffold. */
@@ -30,9 +34,10 @@ function toolCall(turn: number, step: number, index: number): { name: string; ar
 /**
  * Create turns of four Tool steps with four calls each, then a text answer, without reading user data.
  * @param ctx - benchmark Context with its own Memory provider mounted.
+ * @param latestToolSteps - number of Tool steps in the last turn.
  * @returns Current Session JSONL accepted by the shared Web seeder.
  */
-export async function syntheticHistory(ctx: Context): Promise<string> {
+export async function syntheticHistory(ctx: Context, latestToolSteps = TOOL_STEPS): Promise<string> {
   const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>(SESSION_ID) })
   for (let turn = 1; turn <= HISTORY_TURNS; turn++) {
     session.append('turn/start', { turn })
@@ -43,7 +48,8 @@ export async function syntheticHistory(ctx: Context): Promise<string> {
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     if (turn === 1) session.append('session/title', { title: 'SYNTHETIC_TOOL_HISTORY', messageSeqs: [user.seq], source: { kind: 'fallback' } })
-    for (let step = 1; step <= TOOL_STEPS; step++) {
+    const toolSteps = turn === HISTORY_TURNS ? latestToolSteps : TOOL_STEPS
+    for (let step = 1; step <= toolSteps; step++) {
       if (step > 1) session.append('step/start', { turn, step })
       const calls = Array.from({ length: TOOLS_PER_STEP }, (_, index) => ({
         callId: brandString<ToolCallId>(`call-${String(turn)}-${String(step)}-${String(index)}`), ...toolCall(turn, step, index),
@@ -63,7 +69,7 @@ export async function syntheticHistory(ctx: Context): Promise<string> {
       }
       session.append('step/end', { turn, step })
     }
-    const step = TOOL_STEPS + 1
+    const step = toolSteps + 1
     session.append('step/start', { turn, step })
     session.append('assistant/message', {
       stream: [], turn, step, usage: { inputTokens: 8000, outputTokens: 300 },

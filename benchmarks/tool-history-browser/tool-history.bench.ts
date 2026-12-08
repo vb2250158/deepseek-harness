@@ -1,14 +1,17 @@
 /** Required browser budget for Cordis allocation while opening and paging a Tool-heavy history. */
 import { chromium, type CDPSession, type Page } from 'playwright'
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold } from '../../apps/web/tests/scaffold.ts'
 import { newEnglishPage } from '../../apps/web/tests/support.ts'
-import { HISTORY_TURNS, SESSION_ID, TOOL_RESULTS, syntheticHistory } from './synthetic-history.ts'
+import { recordTimings } from '../support/scaling-report.ts'
+import { HISTORY_TURNS, OPENING_TOOL_RESULTS, OPENING_TOOL_STEPS, SESSION_ID, TOOL_RESULTS, syntheticHistory } from './synthetic-history.ts'
 
 const SAMPLES = 2
+const COMPLETE_OPEN_SAMPLES = 3
+const COMPLETE_OPEN_BUDGET_MS = 2_000
 const TAIL = '[data-chat-flow-key^="9:turn-tail"]'
 /** Bytes between heap samples: about 10,000 samples of the healthy amount keep sampling noise below 1% of the calibrated ranges. */
 const SAMPLING_INTERVAL_BYTES = 4096
@@ -43,6 +46,65 @@ async function painted(page: Page): Promise<void> {
   // Two rAF callbacks include a rendering opportunity, not a GPU presentation timestamp.
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
 }
+
+it('paints a complete tool-heavy chat page within two seconds of a trusted click', async () => {
+  if (webSnapshotMode() !== 'replay') throw new Error('browser benchmarks require keyless replay mode')
+  const memory = new Context()
+  onTestFinished(() => memory.fiber.dispose())
+  await memory.plugin(MemorySessionDataService)
+  const history = await syntheticHistory(memory, OPENING_TOOL_STEPS)
+  const samples: number[] = []
+  for (let sample = 0; sample < COMPLETE_OPEN_SAMPLES; sample++) {
+    const scaffold = await launchWebScaffold()
+    try {
+      await seedSession(scaffold, history, SESSION_ID)
+      const browser = await chromium.launch({ headless: true })
+      try {
+        const page = await newEnglishPage(browser)
+        const consoleWatch = watchConsole(page)
+        await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+        const group = page.getByText('Ungrouped', { exact: true }).locator('xpath=ancestor::*[@role="treeitem"][1]')
+        if (await group.getAttribute('aria-expanded') !== 'true') await group.click()
+        const row = page.locator(`[data-row-key="session:${SESSION_ID}"]`)
+        await row.evaluate(element => {
+          element.addEventListener('click', event => {
+            if (event.isTrusted) performance.mark('benchmark-chat-click', { startTime: event.timeStamp })
+          }, { capture: true, once: true })
+        })
+        await row.click()
+        const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
+        await composer.waitFor()
+        const chat = page.locator('[data-conversation-scroll]')
+        await chat.getByText(`Synthetic summary ${HISTORY_TURNS}.`, { exact: false }).waitFor()
+        const newestPrompt = chat.getByText(`Synthetic change ${HISTORY_TURNS}:`, { exact: false })
+        expect(await newestPrompt.isVisible(), 'the opening page includes the start of the latest turn').toBe(true)
+        const tools = await chat.locator('[data-tool], [data-sample]').count()
+        expect(tools).toBeGreaterThanOrEqual(OPENING_TOOL_RESULTS)
+        expect(await page.getByRole('tab', { name: 'Chat', exact: true }).isVisible()).toBe(true)
+        expect(await page.getByRole('button', { name: 'Load earlier', exact: true }).isEnabled()).toBe(true)
+        await painted(page)
+        const ms = await page.evaluate(() => performance.measure('benchmark-chat-open', 'benchmark-chat-click').duration)
+        samples.push(ms)
+        await composer.fill('Draft after chat opens')
+        expect(await composer.textContent()).toBe('Draft after chat opens')
+        expect(consoleWatch.pageErrors).toEqual([])
+      } finally {
+        await browser.close()
+      }
+    } finally {
+      await scaffold.close()
+    }
+  }
+  const max = Math.max(...samples)
+  console.log(JSON.stringify({ benchmark: 'tool-history-browser/complete-open', samples, max, budgetMs: COMPLETE_OPEN_BUDGET_MS }))
+  // History is local, and fixture writes normally leave its bytes in the filesystem cache.
+  recordTimings({
+    id: 'tool-history-browser/complete-open',
+    measures: 'Trusted Chromium click to a painted chat with its latest tool-heavy turn, navigation and editable composer.',
+    affects: 'Opening a saved chat from the Session list.',
+  }, { open: { ms: max, ioShare: 0.05 } }, { open: COMPLETE_OPEN_BUDGET_MS })
+  expect(max).toBeLessThanOrEqual(COMPLETE_OPEN_BUDGET_MS)
+})
 
 /** Read each served script's source map once. Cordis is bundled in the Web shell, whose scripts have maps; a script without one attributes nothing to Cordis. */
 function sourceMaps(scaffold: WebScaffold): (url: string) => Promise<TraceMap | undefined> {

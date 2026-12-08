@@ -28,6 +28,8 @@ interface ViewportEvents {
   intent?: () => void
   /** Recheck a prepared history page after an input or transition settles. */
   history?: () => void
+  /** The reader tries to scroll the outer viewport past its top edge. */
+  historyEdgeIntent?: () => void
 }
 
 interface ViewportElements {
@@ -35,7 +37,7 @@ interface ViewportElements {
   readonly column: HTMLElement
   readonly scroller: HTMLElement
   readonly composer: HTMLElement | null
-  /** Room below closing rows, retained until scrolling or content growth makes it unnecessary. */
+  /** Room below the transcript, retained until scrolling or content growth makes it unnecessary. */
   readonly spacer: HTMLElement | null
 }
 
@@ -906,7 +908,7 @@ export class ChatViewport {
   }
 
   /** Restore the captured screen position; native anchoring already applied to this change needs no further correction. */
-  private applyPaging(paging: PagingPosition): ViewportLanding | null {
+  private applyPaging(paging: PagingPosition, retainBottomRoom = false): ViewportLanding | null {
     const elements = this.elements
     if (elements === null) return null
     const { row, group, position } = paging
@@ -923,10 +925,16 @@ export class ChatViewport {
         }
       }
     }
-    const metrics = this.metrics()
+    let metrics = this.metrics()
     if (metrics === null) return null
     const top = row.getBoundingClientRect().top - elements.scroller.getBoundingClientRect().top
     const target = metrics.top + top - position.anchorTop
+    if (retainBottomRoom && metrics.floor > 0 && target > metrics.floor && elements.spacer !== null) {
+      // A short opening may have less content below the anchor than the viewport can show.
+      const deficit = target + metrics.height - elements.scroller.scrollHeight
+      this.setSpacer(this.spacerHeight() + deficit)
+      metrics = scrollMetrics(elements.scroller)
+    }
     return this.write(target, metrics, null, { key: position.anchorKey, top })
   }
 
@@ -1050,7 +1058,7 @@ export class ChatViewport {
     const pending = this.historyPrepend
     this.historyPrepend = null
     const paging = this.resolvePaging(pending)
-    return paging === null ? null : this.applyPaging(paging)
+    return paging === null ? null : this.applyPaging(paging, true)
   }
 
   private readonly onHistoryScroll = (event: Event): void => {
@@ -1104,6 +1112,11 @@ export class ChatViewport {
       if (event.type === 'keydown' && !SCROLL_KEYS.has((event as KeyboardEvent).key)) return
     }
     this.events?.intent?.()
+    if (event instanceof WheelEvent && event.deltaY < 0 && !event.ctrlKey && !event.defaultPrevented
+      && this.elements !== null && this.elements.scroller.scrollTop <= 0.5
+      && (event.target as Partial<Element>).closest?.('[data-step-process-body], [data-composer-seat]') == null) {
+      this.events?.historyEdgeIntent?.()
+    }
     if (this.paging === null) return
     this.stopPreserving()
     this.events?.interact()

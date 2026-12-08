@@ -124,6 +124,9 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
         setHistoryInputHeld(viewport.historyInputHeld)
         if (content.current.opened) navigation.requestHistoryCheck()
       },
+      historyEdgeIntent: () => {
+        if (content.current.opened) navigation.requestHistoryFromTop()
+      },
       intent: () => { cancelPendingFollow(); reading.interruptFollow() },
       resize: () => {
         if (!content.current.opened) return

@@ -10,6 +10,8 @@ The required Chromium case in [tool-history.bench.ts](tool-history.bench.ts) ope
 
 ## Measurements
 
+The complete-open case uses three fresh browsers and isolated hosts. Its last turn has 16 Tool steps with 64 results. Each trusted click must reach the latest user message, reply, Tool rows, Chat tab, earlier-history control, and editable composer within 2,000 ms, including two animation frames. The case verifies typing in the composer after timing. The browser and Host have started before timing begins.
+
 Two fresh browser processes and scaffold worlds each produce one sample. Chromium's sampling heap profiler records one allocation per 4 KiB on average, including objects that garbage collection frees before the profile stops, during three intervals:
 
 - **Boot:** from navigation until the Session list appears.
@@ -21,6 +23,6 @@ A sampled allocation belongs to Cordis when its nearest script frame maps to `ve
 - **Budget:** in every sample, open plus paging allocates at most 64 MiB in Cordis. Healthy samples allocate about 38 MiB. One Cordis listener registration per Tool row allocates about 121 MiB, or about 199 MiB when every proxy read also captures a stack.
 - **Workload check:** all 1,920 Tool rows must be rendered when paging ends.
 - **Attribution check:** boot attributes at least 1 MiB to Cordis. Less means the frames were not mapped, and the budget would pass without measuring anything.
-- **Diagnostics:** each sample prints the total and Cordis allocation of each interval. No wall-clock endpoint is budgeted.
+- **Diagnostics:** each allocation sample prints the total and Cordis allocation of each interval.
 
 Each turn has a user message, four steps of four Tool calls (bash, read, grep, and a generic Tool) with their results, and a text answer. No model, tool, external network, recorded Session, or private Harness home supplies the content. The [decision record](../../.agents/notes/implemented/testing/2026-12-01-tool-row-cordis-allocation-budget.md) owns the workload choice, calibration, alternatives, and exclusions.

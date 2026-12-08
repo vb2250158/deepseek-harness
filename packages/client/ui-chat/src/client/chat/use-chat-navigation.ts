@@ -124,6 +124,14 @@ export class ChatNavigation {
     } else this.requestHistoryCheck()
   }
 
+  /** Honor an upward gesture at the top even if the scroll position cannot change. */
+  requestHistoryFromTop(): void {
+    if (!this.input.isOpen || !this.input.hasMore || this.input.historyLoadStatus === 'error') return
+    if (this.reading.followingTail) this.reading.pauseFollowing()
+    if (this.historyIntent === 'none') this.setHistoryIntent('auto')
+    this.requestHistoryCheck()
+  }
+
   private setHistoryIntent(intent: HistoryIntent): void {
     if (intent === this.historyIntent) return
     this.historyIntent = intent
@@ -162,11 +170,9 @@ export class ChatNavigation {
       switch (mode) {
         case 'touch':
         case 'inner-scroll':
-          return
         case 'motion':
         case 'pointer':
         case 'unavailable':
-          this.setHistoryIntent('none')
           return
         case 'prepend':
           if (!this.viewport.beginHistoryPrepend() && input.firstSeq !== null) {
@@ -214,6 +220,10 @@ export class ChatNavigation {
   readerSampled(sample: ReadingSample): void {
     if (sample.movedByReader && this.jump?.landing === 'landed') this.jump.landing = 'interrupted'
     if (sample.followingTail || sample.movedByReader) this.viewport.stopPreserving()
+    if (sample.movedByReader && !sample.followingTail && this.historyIntent === 'none'
+      && this.input.historyLoadStatus === 'pendingConsumption' && this.viewport.confirmHistoryStart()) {
+      this.setHistoryIntent('auto')
+    }
   }
 
   /**

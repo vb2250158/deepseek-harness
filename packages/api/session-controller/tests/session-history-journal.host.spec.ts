@@ -769,7 +769,8 @@ describe('Session history raw journal', () => {
     { name: 'navigation until 200 messages', replies: [9, 49, 49, 49, 49], beforeMessage: undefined, firstTurn: 2, steering: false, minMessages: 200 },
     { name: 'steering within one Turn', replies: [9, 39, 39], beforeMessage: undefined, firstTurn: 2, steering: true },
     { name: 'exhausted history below both minima', replies: [9], beforeMessage: undefined, firstTurn: 1, steering: false },
-    { name: 'the 12-message opening cap inside one Turn', replies: [60], beforeMessage: undefined, firstTurn: undefined, steering: false, minMessages: 8, maxMessages: 12 },
+    { name: 'opening a tool-length Turn and reaching the previous Turn boundary', replies: [9, 60], beforeMessage: undefined, firstTurn: 1, steering: false, minMessages: 8 },
+    { name: 'a caller-supplied 12-message cap inside one Turn', replies: [60], beforeMessage: undefined, firstTurn: undefined, steering: false, minMessages: 8, maxMessages: 12 },
     { name: 'the 500-message cap inside one Turn', replies: [9, 600], beforeMessage: undefined, firstTurn: undefined, steering: false },
   ])('paginates $name in one contiguous Turn window', async ({ replies, beforeMessage, firstTurn, steering, minMessages = 50, maxMessages = 500 }) => {
     const { ctx } = await harness()

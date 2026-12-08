@@ -53,8 +53,9 @@ function projectionsBaseline(value: SessionProjectionBaseline): ProjectionsBasel
 export const PAGE_MESSAGES = 50
 
 const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }
+// Use the ordinary safety cap so a tool-heavy turn can reach its opening user message in the first follow.
 const OPENING_PAGE_OPTIONS = {
-  maxMessages: 12,
+  ...HISTORY_PAGE_OPTIONS,
   turnWindow: { ...HISTORY_PAGE_OPTIONS.turnWindow, minMessages: 8 },
 }
 
