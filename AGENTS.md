@@ -6,6 +6,8 @@ DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.
 
 每日维护心跳、环境或插件更新同步、插件修复与上游 PR、维护分支及磁盘清理，读取项目技能 [dsh-maintenance](.agents/skills/dsh-maintenance/SKILL.md)，再按任务读取其中的参考。该项目流程按用户要求由本仓库维护；其它共用技能仍走既有共享入口。本机绑定和运行状态保存在仓库外，技能中的插件修复授权及验证要求适用于本项目。
 
+隔离 Web 验收结束后，立即通过原启动或部署入口正常关闭本轮启动的预览实例。核对预览 Host、桌宠等子进程已退出，临时端口已释放，再结束交付。用户明确要求保留预览时，记录实例和停止入口。
+
 维护交付以本机绑定的实际运行入口为准。源码 Web 环境使用官方源码入口和必要的 Host、Client、Web 编译；完整安装包及其它产品形态按明确需求处理，具体范围见上述技能。
 
 本维护 fork 只验证 [tested-environment.json](tested-environment.json) 声明的当前宿主和运行环境，不维护旧宿主、多运行时或跨平台兼容矩阵。测试范围及社区反馈处理见[测试策略](docs/testing.md)。
