@@ -33,7 +33,7 @@
   },
   "candidateVerification": {
     "hostVersion": "0.2.3-alpha.4",
-    "sourceRevisionEvidence": "Maintained master integrates official commit da0d9842537f4ce472691d53ad9467eaa5a0b0a8. The workflow summary reports the tested maintained commit.",
+    "sourceRevisionEvidence": "The Windows source Web workflow summary reports the tested commit on maintained master. Its Git history records the integrated upstream commits.",
     "sourceWeb": "The Windows source Web workflow checks the current checkout. The selected 44-plugin combination also passed a separate local test with isolated data and test credentials.",
     "coverage": [
       "Declared Windows x64, Node 24.22.3 and pnpm 11.28.5 target",
