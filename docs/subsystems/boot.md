@@ -164,7 +164,7 @@ entries(): Entry[]
  * @returns Detached layer values alongside their Loader entries. `inserted` marks a row that an `insert` item of
  * the profile patch lists directly; `remove()` accepts only such a row.
  */
-configuration(namespaces?: readonly string[]): Array<{ entry: Entry; inherited: Record<string, unknown>; override: Record<string, unknown>; inserted: boolean }>
+configuration(namespaces?: readonly string[]): Array<{ entry: Entry inherited: Record<string, unknown> override: Record<string, unknown> inserted: boolean }>
 
 /** Validate, persist, and reconcile a plugin's next config; ordinary fields keep normal lifecycle rules.
  * @param entry Current Loader entry, also used to detect replacement during the write.
