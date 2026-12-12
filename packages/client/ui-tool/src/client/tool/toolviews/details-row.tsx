@@ -81,6 +81,7 @@ export function DetailsRow({ toolName, block, cwd, home, openFile, inspect, useD
       bodyRaw={model.bodyRaw}
       output={model.output}
       errorSummary={model.errorSummary}
+      interrupted={model.interrupted}
       state={model.state}
       inspect={inspect}
       onOpenFile={openFile}

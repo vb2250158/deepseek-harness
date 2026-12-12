@@ -67,6 +67,7 @@ export function GenericToolCard({
       bodyRaw={singleFile || autoReview !== null ? null : model.bodyRaw}
       output={autoReview?.output ?? model.output}
       errorSummary={autoReview?.summary ?? model.errorSummary}
+      interrupted={autoReview === null ? model.interrupted : null}
       terminal={terminal}
       diff={diff}
       read={read}

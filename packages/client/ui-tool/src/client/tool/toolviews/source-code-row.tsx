@@ -23,6 +23,7 @@ export function SourceCodeRow({ toolName, block, inspect, useDisclosure, t }: So
       bodyRaw={model.bodyRaw}
       output={model.output}
       errorSummary={model.errorSummary}
+      interrupted={model.interrupted}
       state={model.state}
       inspect={inspect}
     />

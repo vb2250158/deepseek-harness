@@ -292,6 +292,27 @@ describe('tool-call-model', () => {
     expect(toolRowModel('bash', running()).errorSummary).toBeNull()
   })
 
+  it('keeps the argument summary on a crash-repaired call instead of quoting its recovery text', () => {
+    const recovery = 'The tool call was interrupted after it was recorded, but no result was durably recorded.'
+    const repaired = (code: string, name: string) => result({
+      call: { name, argsRaw: '{"file_path":"src/a.ts"}' },
+      isError: true,
+      error: { name: 'RepairError', code },
+      content: [{ type: 'text', text: recovery }],
+    })
+    const started = toolRowModel('read', repaired('TOOL_OUTCOME_UNKNOWN', 'read'))
+    expect(started.interrupted).toBe('outcome-unknown')
+    // The summary names the file; the recovery sentence stays in the body only.
+    expect(started.summary).toContain('a.ts')
+    expect(started.summary).not.toContain('interrupted')
+    expect(started.errorSummary).toBeNull()
+    expect(started.output).toBe(recovery)
+    expect(toolRowModel('grep', repaired('TOOL_NOT_STARTED', 'grep')).interrupted).toBe('not-started')
+    // Ordinary failures and successful results are unaffected.
+    expect(toolRowModel('bash', result({ content: [{ type: 'text', text: 'boom' }], isError: true })).interrupted).toBeNull()
+    expect(toolRowModel('bash', result({ content: [{ type: 'text', text: 'ok' }] })).interrupted).toBeNull()
+  })
+
   it('derives Auto-review denial only from the exact structured error identity', () => {
     const denied = result({
       parentCallId: 'outer:code:1',
@@ -527,6 +548,23 @@ describe('ToolRow', () => {
     fireEvent.click(view.getByRole('button'))
     expect(view.getByText(/detail/)).toBeTruthy()
     expect(view.container.querySelector('[data-error]')).not.toBeNull()
+  })
+
+  it('labels a crash-repaired row in the summary slot without restating the body', () => {
+    const recovery = 'The tool call was interrupted before the Harness recorded it as started.'
+    const view = render(
+      <ToolRow {...rowProps} state="error" errorSummary={null} interrupted="not-started" output={recovery} />,
+    )
+    expect(view.getByText('List files')).toBeTruthy()
+    expect(view.getByText(zh['row.interruptedNotStarted'])).toBeTruthy()
+    expect(view.queryByText(recovery)).toBeNull()
+    // An ordinary error row keeps the first-line failure summary and no tag.
+    view.rerender(<ToolRow {...rowProps} state="error" errorSummary="boom" output={'boom\ndetail'} />)
+    expect(view.getByText('boom')).toBeTruthy()
+    expect(view.queryByText(zh['row.interruptedNotStarted'])).toBeNull()
+    // A non-error row never shows the tag, even when the flag leaks through.
+    view.rerender(<ToolRow {...rowProps} state="ok" interrupted="outcome-unknown" />)
+    expect(view.queryByText(zh['row.interruptedUnknown'])).toBeNull()
   })
 
   it('an error row without an error summary keeps the args summary', () => {

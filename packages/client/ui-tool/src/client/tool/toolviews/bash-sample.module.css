@@ -110,6 +110,15 @@
   color: var(--dsw-alias-state-warn-label);
 }
 
+/* Crash-repaired row: the command stays the summary, this tag states the interruption. */
+.interruptedTag {
+  flex: none;
+  margin-left: 6px;
+  white-space: nowrap;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  color: var(--dsw-alias-state-error-primary);
+}
+
 /* Expanded terminal + Inspect pill wrapper, as in ToolRow's .bodyWrap. */
 .bodyWrap {
   display: flex;

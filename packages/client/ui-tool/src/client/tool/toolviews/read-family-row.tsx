@@ -60,6 +60,7 @@ export function readFamilyRow(
       bodyRaw={null}
       output={model.output}
       errorSummary={model.errorSummary}
+      interrupted={model.interrupted}
       {...card}
       state={model.state}
       filePath={model.filePath}

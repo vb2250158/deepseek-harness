@@ -45,6 +45,7 @@ export function OfficeRow({
       bodyRaw={null}
       output={output}
       errorSummary={row.errorSummary}
+      interrupted={row.interrupted}
       state={row.state}
       filePath={path}
       onOpenFile={openFile}

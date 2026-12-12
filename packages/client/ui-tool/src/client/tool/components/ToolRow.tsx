@@ -21,7 +21,8 @@ import {
 } from '../models/primitive-labels.ts'
 import type { AskQuestionCardModel } from '../models/ask-question-card-model.ts'
 import {
-  FILE_TARGET_MOVE, FILE_TARGET_SEPARATOR, formatToolBody, type ToolRowFileTarget, type ToolRowState, type ToolRowVariant,
+  FILE_TARGET_MOVE, FILE_TARGET_SEPARATOR, formatToolBody, type ToolRowFileTarget, type ToolRowInterrupted,
+  type ToolRowState, type ToolRowVariant,
 } from '../models/tool-call-model.ts'
 import type { WebCardModelProps } from '../models/web-card-model.ts'
 import { AskQuestionCard } from './AskQuestionCard.tsx'
@@ -57,6 +58,12 @@ export interface ToolRowProps {
    * the ordinary summary. Rows with an exit capsule retain the command description.
    */
   errorSummary?: string | null | undefined
+  /**
+   * Crash-repair interruption for this call. An error row labels it in the
+   * summary slot instead of restating the result text, so the argument summary
+   * (file, pattern, command) stays readable and expandable.
+   */
+  interrupted?: ToolRowInterrupted | null | undefined
   /** Terminal card; card fields are mutually exclusive and replace text sections. */
   terminal?: TerminalCardModel | null | undefined
   /** Diff card with inline totals colored on header hover and while expanded. */
@@ -180,6 +187,7 @@ export const ToolRow = memo(function ToolRow({
   output,
   askQuestion,
   errorSummary,
+  interrupted,
   terminal,
   diff,
   read,
@@ -247,6 +255,11 @@ export const ToolRow = memo(function ToolRow({
   // Generic failures retain their first result line; command exits keep their description.
   const failureLine = state === 'error' && exitLabel === null ? errorSummary ?? normalSummary : null
   const summaryText = failureLine ?? normalSummary
+  // A crash-repaired call has no finding to quote: the summary keeps the target
+  // and this tag carries the interruption instead of repeating the body text.
+  const interruptedText = interrupted == null || state !== 'error' || exitLabel !== null
+    ? null
+    : t(interrupted === 'not-started' ? 'row.interruptedNotStarted' : 'row.interruptedUnknown')
   // Diff totals remain visible after the optional summary suffix.
   const diffStat = useMemo(() => diffBody === null ? null : diffTotals(diffBody.card.diffs), [diffBody])
   const settledWithCue = state === 'error' || state === 'stopped'
@@ -338,6 +351,9 @@ export const ToolRow = memo(function ToolRow({
         </span>
       )}
       {exitLabel !== null && <ExitCodeBadge label={exitLabel} />}
+      {interruptedText !== null && (
+        <span className={css.interruptedTag}>{interruptedText}</span>
+      )}
       {suffix !== null && (
         <TextShimmer className={css.summarySuffix}>{suffix}</TextShimmer>
       )}
@@ -348,7 +364,7 @@ export const ToolRow = memo(function ToolRow({
       )}
     </>
   ), [summaryLinkKeyDown, fileContextMenuProps, urlContextMenuProps, linkHref, openFile, fileTargets, openTarget,
-    fileTargetContextMenuProps, state, suffix, totals, summaryText, exitLabel])
+    fileTargetContextMenuProps, state, suffix, totals, summaryText, exitLabel, interruptedText])
   const expandedContent = useMemo(() => open ? (
     <div className={clsx(css.bodyWrap, detailsBody !== null && css.detailsBodyWrap)}>
       {askQuestionBody !== null
