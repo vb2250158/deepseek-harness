@@ -62,6 +62,15 @@ export class AgentDefaultModelConfig extends Service {
   }
 
   /**
+   * The profile entry this deployment configured, whose settings writes are
+   * default-selection changes alone rather than composition changes.
+   * @returns the entry id, or undefined when composition supplies no entry.
+   */
+  get entryId(): string | undefined {
+    return this.ownerContext.fiber.entry?.options.id
+  }
+
+  /**
    * Read the current default model selection.
    * @returns a detached provider, model, and optional reasoning selection.
    */

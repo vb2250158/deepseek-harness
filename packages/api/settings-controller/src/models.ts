@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-settings'
+import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
   ModelCatalog,
@@ -13,13 +14,15 @@ import type {
   ModelReasoning,
 } from './types.ts'
 
+/** The catalog without its default: the part a generation caches, not a choice. */
+type ModelGroups = Omit<ModelCatalog, 'default'>
+
 /**
- * Build the browser model catalog without requiring a Session.
+ * Build the browser model catalog's provider groups without requiring a Session.
  * @param ctx - Host context carrying the live LLM registry.
- * @param defaultSelection - deployment default at the start of the read.
  * @returns successful non-empty provider groups and isolated provider failures.
  */
-async function buildModelCatalog(ctx: Context, defaultSelection: ModelCatalogSelection): Promise<ModelCatalog> {
+async function buildModelGroups(ctx: Context): Promise<ModelGroups> {
   const providers = ctx.llm.listProviders()
   const catalog = await Promise.all(providers.map(async (provider) => {
     try {
@@ -65,7 +68,6 @@ async function buildModelCatalog(ctx: Context, defaultSelection: ModelCatalogSel
   const groups = catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
     .filter(group => group.models.length > 0)
   return {
-    default: { ...defaultSelection },
     routableProviders: groups.map(group => group.id),
     groups,
     failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
@@ -109,7 +111,11 @@ declare module '@deepseek-ai/cordis' {
 export class ModelController extends TypertRemoteService {
   static inject = ['llm', 'agentDefaultModel']
 
-  private catalogRead: { selection: ModelCatalogSelection; promise: Promise<ModelCatalog> } | undefined
+  private catalogRead: {
+    selection: ModelCatalogSelection
+    promise: Promise<ModelCatalog>
+  } | undefined
+  private groupsRead: { generation: number; promise: Promise<ModelGroups> } | undefined
   private catalogGeneration = 0
 
   /** @param ctx - Host context containing the model and configuration services. */
@@ -118,10 +124,22 @@ export class ModelController extends TypertRemoteService {
     const invalidateCatalog = (): void => {
       this.catalogGeneration++
       this.catalogRead = undefined
+      this.groupsRead = undefined
+    }
+    // A saved default is a model *choice*, not model *capability*: it rides along
+    // with each read instead of forcing every provider and model through the
+    // adapters again. Selecting a model writes the profile, so without this the
+    // catalog was rebuilt on each switch — the cost that made switching slow.
+    const onSettingsChanged = (ns: SettingsNamespace): void => {
+      if (ns === this.ctx.get('agentDefaultModel')?.entryId) {
+        this.catalogRead = undefined
+        return
+      }
+      invalidateCatalog()
     }
     ctx.on('llm/adapters-updated', invalidateCatalog)
     ctx.on('llm/models-updated', invalidateCatalog)
-    ctx.on('settings/document-updated', invalidateCatalog)
+    ctx.on('settings/document-updated', onSettingsChanged)
     ctx.on('credentials/record-updated', invalidateCatalog)
     ctx.on('credentials/reference-updated', invalidateCatalog)
     ctx.effect(() => invalidateCatalog, 'model-controller.catalog')
@@ -152,6 +170,8 @@ export class ModelController extends TypertRemoteService {
 
   /**
    * Describe every currently routable model, sharing only concurrent reads with the same default.
+   * Provider groups are read once per catalog generation: the saved default is
+   * attached to each reply, so a switch never re-resolves a provider or model.
    * @returns provider-grouped models, the deployment default, and isolated provider failures.
    */
   @Remote
@@ -162,12 +182,43 @@ export class ModelController extends TypertRemoteService {
       && current.selection.model === selection.model && current.selection.reasoningEffort === selection.reasoningEffort) {
       return current.promise
     }
+    // Captured before the build: provider code can invalidate synchronously
+    // while reading, and its invalidation must win over this read.
     const generation = this.catalogGeneration
-    const promise = buildModelCatalog(this.ctx, selection).finally(() => {
-      if (this.catalogRead?.promise === promise) this.catalogRead = undefined
-    })
-    // Providers can synchronously publish an invalidation before their first await.
-    if (generation === this.catalogGeneration) this.catalogRead = { selection, promise }
+    const promise = this.groups().then(groups => ({ ...groups, default: { ...selection } }))
+    if (generation === this.catalogGeneration) {
+      const entry = { selection, promise }
+      this.catalogRead = entry
+      void promise.then(() => {
+        if (this.catalogRead === entry) this.catalogRead = undefined
+      }, () => {
+        if (this.catalogRead === entry) this.catalogRead = undefined
+      })
+    }
     return promise
+  }
+
+  /**
+   * Read provider groups once per catalog generation, sharing concurrent reads.
+   * A provider that failed is left out of the cache so a later read retries it;
+   * a rejected build is never retained.
+   */
+  private groups(): Promise<ModelGroups> {
+    const current = this.groupsRead
+    if (current !== undefined && current.generation === this.catalogGeneration) return current.promise
+    const generation = this.catalogGeneration
+    const entry = { generation, promise: buildModelGroups(this.ctx) }
+    this.groupsRead = entry
+    const settle = (): void => {
+      if (this.groupsRead !== entry) return
+      const cached = entry.promise
+      void cached.then((groups) => {
+        if (this.groupsRead === entry && groups.failures.length > 0) this.groupsRead = undefined
+      }, () => {
+        if (this.groupsRead === entry) this.groupsRead = undefined
+      })
+    }
+    settle()
+    return entry.promise
   }
 }

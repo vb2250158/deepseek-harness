@@ -29,7 +29,7 @@ kind: "package-reference"
 
 `models.catalog()` 返回可用的提供方和模型、默认选择、推理强度以及各提供方的独立失败。`models.initializeDefaultModel()` 在账号登录后、其他提供方均未配置 API key 时，将第一个可用账号模型保存为默认模型，已保存的默认模型若是账号目录仍列出的模型，则连同其推理强度一并保留；凭据检查使用已配置的引用，不依赖模型是否可用。提供方没有可用模型时，初始化以 `models/provider-models-unavailable` 拒绝；缺少 settings 或凭据服务时，以 `models/provider-credentials-unavailable` 拒绝。
 
-默认选择相同时，并发目录读取共享提供方查询。查询完成或提供方、设置、凭据发生变化时清除待完成的引用。后续读取重新查询提供方，部分失败后也会重新查询。控制器释放时清除引用，无需等待提供方查询结束。
+并发目录读取共享提供方查询，且提供方分组在当前目录代次内保持缓存：只携带不同默认选择的读取直接沿用这些分组，不再逐个列出提供方、逐个解析模型。已保存的默认选择是模型选择而非模型能力，因此写入默认选择——在输入框里选择模型就会写入——只在后续读取中更新默认值，不丢弃分组。提供方注册表、提供方模型、设置与凭据的变化各自开启新代次，后续读取重新查询提供方，部分失败后也会重新查询。控制器释放时清除缓存分组，无需等待提供方查询结束。
 
 `settings.describe()` 返回部署信息，以及在 `redactSecrets: true` 下读取的所有 namespace。`settings.update`、`settings.replace` 与 `settings.mutate` 暴露 settings 服务的三种写入操作，并返回该 namespace 的新脱敏视图；陈旧写入使用 `settings-conflict`，其他提供方拒绝使用 `settings-rejected`。
 

@@ -259,7 +259,7 @@ describe('concurrent model catalog reads', () => {
     return { ctx, adapter, models, select }
   }
 
-  it('shares provider work only while a read is pending and releases the settled result', async () => {
+  it('shares provider work while a read is pending and keeps the groups for the generation', async () => {
     const { ctx, adapter, models } = await catalogHarness()
     const gate = Promise.withResolvers<readonly LlmModelInfo[]>()
     const list = vi.spyOn(adapter, 'listModels').mockReturnValueOnce(gate.promise)
@@ -274,9 +274,11 @@ describe('concurrent model catalog reads', () => {
     const [left, right] = await Promise.all([first, second])
     expect(right).toEqual(left)
     expect(resolve).toHaveBeenCalledTimes(1)
+    // Groups belong to the catalog generation, not to one read: a later read in
+    // the same generation answers from them instead of re-resolving the models.
     await models.catalog()
-    expect(list).toHaveBeenCalledTimes(2)
-    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(resolve).toHaveBeenCalledTimes(1)
   })
 
   it('retries a provider after a shared partial failure instead of caching its failure', async () => {
@@ -312,16 +314,15 @@ describe('concurrent model catalog reads', () => {
   ])('keeps the captured default for overlapping different selections: %j', async (next) => {
     const { adapter, models, select } = await catalogHarness()
     const old = Promise.withResolvers<readonly LlmModelInfo[]>()
-    const current = Promise.withResolvers<readonly LlmModelInfo[]>()
-    const list = vi.spyOn(adapter, 'listModels').mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+    const list = vi.spyOn(adapter, 'listModels').mockReturnValueOnce(old.promise)
     const first = models.catalog()
     select(next)
     const second = models.catalog()
     old.resolve([])
     expect((await first).default).toEqual({ provider: 'delayed', model: 'one' })
     const third = models.catalog()
-    expect(list).toHaveBeenCalledTimes(2)
-    current.resolve([])
+    // A different selection answers from the same provider groups.
+    expect(list).toHaveBeenCalledTimes(1)
     for (const value of await Promise.all([second, third])) expect(value.default).toEqual(next)
   })
 
