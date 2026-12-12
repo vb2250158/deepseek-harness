@@ -106,7 +106,7 @@ describe('real Loader composition', () => {
       session.append('step/end', { turn: 1, step: 1 })
       clock.mockReturnValue(9_000)
       session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-      expect(loaded.sessionProjections.snapshot(session).values.sessionStats).toMatchObject({
+      expect(loaded.sessionProjections.getProjections(session, ['sessionStats']).values.sessionStats).toMatchObject({
         turns: 1, steps: 1, turnMs: 8_000, otherMs: 7_000, llmMs: 1_000,
       })
     } finally {

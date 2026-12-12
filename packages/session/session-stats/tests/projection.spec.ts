@@ -216,7 +216,7 @@ describe('sessionStats Loader composition', () => {
       session.append('step/end', { turn: 1, step: 1 })
       clock.mockReturnValue(9_000)
       session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-      expect(ctx.sessionProjections.snapshot(session).values.sessionStats)
+      expect(ctx.sessionProjections.getProjections(session, ['sessionStats']).values.sessionStats)
         .toEqual(totals({ turns: 1, steps: 1, turnMs: 8_000, otherMs: 7_000, llmMs: 1_000 }))
     } finally {
       clock.mockRestore()
