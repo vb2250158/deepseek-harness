@@ -19,6 +19,15 @@ export type ToolRowVariant = 'search' | 'read' | 'bash' | 'write' | 'edit' | 'co
 /** Row lifecycle state used by summary styling and accessible status text. */
 export type ToolRowState = 'preparing' | 'running' | 'ok' | 'error' | 'stopped'
 
+/**
+ * Crash-repair results that closed a call whose real outcome never reached the
+ * log. Their text is a model-facing instruction ("decide whether to retry from
+ * the tool semantics…"), so the row keeps its argument summary — the file,
+ * pattern, or command the call was about — and labels the interruption instead
+ * of replacing that summary with the same sentence the expanded body repeats.
+ */
+export type ToolRowInterrupted = 'outcome-unknown' | 'not-started'
+
 /** Locale-neutral structured fact consumed only by the user-facing Tool row. */
 export interface AutoReviewDenial {
   /** Raw persisted reviewer reason; display normalization happens at render time. */
@@ -189,9 +198,30 @@ export interface ToolRowModel {
   output: string | null
   /** First line of the result text on an error row; null for every other state. */
   errorSummary: string | null
+  /**
+   * Why a crash-repair result closed this call; null for every ordinary result.
+   * Set rows keep their argument summary and never expose {@link errorSummary},
+   * which would restate {@link output} in place of the call's target.
+   */
+  interrupted: ToolRowInterrupted | null
   /** Structured Auto-review denial identity; null for every ordinary result. */
   autoReviewDenial: AutoReviewDenial | null
   state: ToolRowState
+}
+
+/**
+ * Recognize the synthetic results written by crash repair. Both codes mean the
+ * Harness recorded the request but never durably recorded an outcome, so the
+ * result text is recovery guidance for the model, not a finding for the reader.
+ * @param block - the settled call or result slice.
+ * @returns the interruption kind, or null for an ordinary result.
+ */
+function deriveInterrupted(block: ToolCallBlock): ToolRowInterrupted | null {
+  if (!('kind' in block) || !block.isError) return null
+  const code = block.error?.code
+  if (code === 'TOOL_OUTCOME_UNKNOWN') return 'outcome-unknown'
+  if (code === 'TOOL_NOT_STARTED') return 'not-started'
+  return null
 }
 
 function deriveAutoReviewDenial(block: ToolCallBlock): AutoReviewDenial | null {
@@ -431,7 +461,11 @@ export function toolRowModel(
   // call with blank content has nothing to expand, and a blank first line
   // would erase the collapsed error row's summary slot.
   const output = done ? (resultText(block, formatImage) || null) : null
-  const errorSummary = state === 'error' && output !== null ? firstLine(output) : null
+  const interrupted = deriveInterrupted(block)
+  // A repaired call keeps its argument summary: the interruption label is the
+  // row's failure cue, and repeating the same recovery sentence in the summary
+  // slot would hide which file or pattern the call was about.
+  const errorSummary = state === 'error' && interrupted === null && output !== null ? firstLine(output) : null
   const bodyRaw = argsRaw === '' ? null : argsRaw
   return {
     variant,
@@ -442,6 +476,7 @@ export function toolRowModel(
     bodyRaw,
     output,
     errorSummary,
+    interrupted,
     autoReviewDenial: deriveAutoReviewDenial(block),
     state,
   }

@@ -71,6 +71,7 @@ export function TodoRow({ toolName, block, inspect, useDisclosure, useTodoHistor
       output={model.output}
       details={diff?.details}
       errorSummary={model.errorSummary}
+      interrupted={model.interrupted}
       state={model.state}
       inspect={inspect}
     />

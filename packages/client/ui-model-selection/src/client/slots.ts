@@ -27,7 +27,11 @@ export interface ModelMenuPaneRef {
 
 /** Selection state and feedback shared by menu option entries and detail panes. */
 export interface ModelMenuControls {
-  /** Whether the composer refuses changes, including while a model selection is saving. */
+  /**
+   * Whether the owner refuses changes. A selection still awaiting its Host
+   * acknowledgment does not set it: the directory applies submissions
+   * optimistically, so another choice supersedes the pending one.
+   */
   locked: boolean
   /** Close the menu and focus its trigger synchronously before opening another overlay. */
   dismiss: () => void

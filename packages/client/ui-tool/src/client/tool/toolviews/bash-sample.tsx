@@ -72,8 +72,13 @@ export const BashRow = memo(function BashRow({ toolName, block, sessionId, useSe
   )
   const normalSummary = terminal?.description ?? model.summary
   const exitLabel = terminalExitLabel(terminalModel, t)
+  // A crash-repaired call keeps its command description: the result text is
+  // recovery guidance for the model, so the interruption becomes a trailing tag.
+  const interruptedLine = exitLabel === null && state === 'error' && model.interrupted !== null
+    ? t(model.interrupted === 'not-started' ? 'row.interruptedNotStarted' : 'row.interruptedUnknown')
+    : null
   const settlementLine = exitLabel !== null ? null : state === 'error'
-    ? model.errorSummary ?? normalSummary
+    ? model.interrupted !== null ? null : model.errorSummary ?? normalSummary
     : state === 'stopped' ? t('bash.stopped') : null
   const running = state === 'running' || state === 'preparing'
   const collapsedContent = useMemo(() => (
@@ -87,8 +92,9 @@ export const BashRow = memo(function BashRow({ toolName, block, sessionId, useSe
         <TextShimmer>{settlementLine ?? normalSummary}</TextShimmer>
       </span>
       {exitLabel !== null && <ExitCodeBadge label={exitLabel} />}
+      {interruptedLine !== null && <span className={css.interruptedTag}>{interruptedLine}</span>}
     </>
-  ), [exitLabel, normalSummary, settlementLine, state])
+  ), [exitLabel, normalSummary, settlementLine, state, interruptedLine])
   const expandedContent = useMemo(() => {
     if (!open) return undefined
     return (

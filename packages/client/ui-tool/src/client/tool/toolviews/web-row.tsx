@@ -56,6 +56,7 @@ export function WebRow({ toolName, block, useContextMenu, sessionId, inspect, us
       summary={model.summary}
       output={model.output}
       errorSummary={failureKey === undefined ? model.errorSummary : t(failureKey)}
+      interrupted={failureKey === undefined ? model.interrupted : null}
       web={web}
       href={href}
       state={model.state}

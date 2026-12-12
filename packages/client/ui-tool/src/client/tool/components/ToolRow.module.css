@@ -172,6 +172,15 @@
   color: var(--dsw-alias-state-warn-label);
 }
 
+/* Crash-repair label: the summary keeps the call's target, this tag states the interruption. */
+.interruptedTag {
+  flex: none;
+  margin-left: 6px;
+  white-space: nowrap;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  color: var(--dsw-alias-state-error-primary);
+}
+
 /* Expanded body + Inspect pill wrapper (sibling of .row: clicks never toggle). */
 .bodyWrap {
   display: flex;

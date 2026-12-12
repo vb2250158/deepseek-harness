@@ -446,12 +446,17 @@ describe('ModelSelect reasoning effort', () => {
       : '模型操作失败：session/model-unavailable: session already contains images')
     // The selection failure does not render the in-menu load strip (no Retry).
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    // The menu settled on the click, so a refusal leaves only the Toast and the
+    // rolled-back trigger; reopening reads the value still in use.
+    expect(screen.queryByRole('menu')).toBeNull()
     fireEvent.keyDown(trigger, { key: 'Tab' })
     expect(screen.queryByRole('searchbox')).toBeNull()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
     expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Flash' }))
   })
 
-  it('spins on the trigger and the chosen model row until the selection settles, across pane changes', async () => {
+  it('settles the menu on the click and spins the trigger until the selection does', async () => {
     const groups = [{
       id: 'deepseek-official',
       name: 'DeepSeek',
@@ -479,23 +484,22 @@ describe('ModelSelect reasoning effort', () => {
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Pro/ }))
-    expect(spinners()).toHaveLength(2)
-    expect(screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Pro/ }).querySelector('[data-state="ongoing"]')).not.toBeNull()
-    expect(trigger.querySelector('[data-state="ongoing"]')).not.toBeNull()
-    expect(trigger.getAttribute('aria-busy')).toBe('true')
-
-    // Leaving the pane unmounts the row; the trigger keeps the feedback.
-    fireEvent.keyDown(trigger, { key: 'Escape' })
-    expect(screen.queryByRole('menuitemradio')).toBeNull()
+    // The click itself settles the card, before the Host answers.
+    expect(screen.queryByRole('menu')).toBeNull()
+    // Only the trigger carries the pending state now, and it names the choice.
     expect(spinners()).toHaveLength(1)
     expect(trigger.querySelector('[data-state="ongoing"]')).not.toBeNull()
+    expect(trigger.getAttribute('aria-busy')).toBe('true')
+    // Trigger focus is restored in a microtask, not during the click.
+    await act(async () => {})
+    expect(document.activeElement).toBe(trigger)
 
     await act(async () => { settle() })
     expect(spinners()).toHaveLength(0)
     expect(trigger.getAttribute('aria-busy')).toBe('false')
   })
 
-  it('spins on the chosen effort row only', () => {
+  it('keeps every row usable while a selection is unsettled, so the next choice supersedes it', () => {
     const directory = createSnapshotStore<ModelDirectoryState>(state())
     const select = vi.fn((selection: ModelSelection) => {
       directory.set(state({ status: 'selecting', pending: selection }))
@@ -507,9 +511,19 @@ describe('ModelSelect reasoning effort', () => {
     fireEvent.click(screen.getByRole('button', { name: /选择模型|当前/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /Max/ }))
-    expect(screen.getAllByRole('menuitemradio')
+    // Reopening during the round trip offers the whole list rather than a wait.
+    fireEvent.click(screen.getByRole('button', { name: /选择模型|当前/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    const rows = screen.getAllByRole('menuitemradio')
+    expect(rows.filter(row => row.hasAttribute('disabled'))).toEqual([])
+    // The pending value carries the spinner in place of its check mark.
+    expect(rows
       .filter(row => row.querySelector('[data-state="ongoing"]') !== null)
       .map(row => row.textContent)).toEqual(['Max'])
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Low/ }))
+    expect(select).toHaveBeenLastCalledWith({
+      provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'low',
+    })
   })
 
   it('anchors the body portal with CSS and closes only on truly-outside mousedown', () => {

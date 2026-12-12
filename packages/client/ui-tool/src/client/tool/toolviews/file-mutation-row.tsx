@@ -59,6 +59,7 @@ export function FileMutationRow({
       summarySuffix={size !== null && model.summary !== '' ? size : undefined}
       output={model.output}
       errorSummary={model.errorSummary}
+      interrupted={model.interrupted}
       diff={diff}
       state={model.state}
       filePath={model.filePath}

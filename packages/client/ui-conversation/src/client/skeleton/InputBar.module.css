@@ -337,13 +337,15 @@
   }
 }
 
-/* The attachment and send controls share a diameter and vertical center. */
+/* The attachment and send controls share a diameter and vertical center. The
+   36px circle keeps the row's primary action readable next to the 28px mode
+   and model chips. */
 .add {
   display: grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border: none;
   border-radius: 999px;
   corner-shape: round;
@@ -402,8 +404,8 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border: none;
   border-radius: 999px;
   corner-shape: round;
@@ -427,7 +429,7 @@
 }
 
 .primary:disabled {
-  opacity: 0.4;
+  opacity: 0.5;
   cursor: default;
 }
 

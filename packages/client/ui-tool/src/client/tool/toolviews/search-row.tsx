@@ -33,6 +33,7 @@ export function SearchRow({ toolName, block, inspect, useDisclosure, t }: Search
       // preserves the generic fallback for errors and legacy results.
       output={model.output}
       errorSummary={model.errorSummary}
+      interrupted={model.interrupted}
       search={search}
       state={model.state}
       inspect={inspect}
