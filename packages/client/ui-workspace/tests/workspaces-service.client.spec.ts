@@ -941,6 +941,25 @@ describe('UiWorkspaceService', () => {
     await vi.waitFor(() => { expect(b.sessions.retain).toHaveBeenCalledWith(sid('blank'), expect.anything()) })
   })
 
+  it('opens a listed blank before the Host confirms it, then follows a declined one', async () => {
+    const b = bench({
+      sessions: sessionState([summary('blank', { blank: true, cwd: '/w/a' })], 'pending'),
+      workspaces: workspaceState([workspace('a', [sid('blank')])]),
+    })
+    // A Host that never answers must not hold the view closed.
+    const created = Promise.withResolvers<SessionId>()
+    b.sessions.create.mockReturnValue(created.promise)
+    void b.uiWorkspace.openWorkspace(wid('a'))
+    await vi.waitFor(() => { expect(b.sessions.retain).toHaveBeenCalledWith(sid('blank'), expect.anything()) })
+    expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('a'), sessionId: sid('blank') })
+
+    // The Host refused the cached blank and minted another Session.
+    b.sessions.retain.mockClear()
+    created.resolve(sid('minted'))
+    await vi.waitFor(() => { expect(b.sessions.retain).toHaveBeenCalledWith(sid('minted'), expect.anything()) })
+    expect(b.sessions.retain).toHaveBeenLastCalledWith(sid('minted'), expect.anything())
+  })
+
   it('reuses any blank without a requested preset and only a matching blank with one', async () => {
     const b = bench({
       sessions: sessionState([

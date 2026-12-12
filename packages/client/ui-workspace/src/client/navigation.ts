@@ -251,19 +251,29 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   /** Name the first reusable member blank; a requested preset also skips blanks listing another preset. */
   private createInWorkspace(workspace: WorkspaceView, options: Pick<StartSessionOptions, 'agentPreset'>): Promise<SessionId> {
+    const blank = this.reusableBlank(workspace, options)
+    return this.createNamed({
+      workspaceId: workspace.workspaceId,
+      ...(blank === undefined ? {} : { sessionId: blank }),
+      ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
+    })
+  }
+
+  /**
+   * The member blank this Workspace would hand back for a new conversation.
+   * @param workspace - target Workspace.
+   * @param options - requested preset, which skips blanks listing another one.
+   * @returns the blank's identity, or undefined when none is reusable.
+   */
+  private reusableBlank(workspace: WorkspaceView, options: Pick<StartSessionOptions, 'agentPreset'>): SessionId | undefined {
     const archived = this.workspaces.list.getSnapshot().archivedSessionIds
     const sessions = this.sessions.list.getSnapshot()
-    const blank = sessions.ids.find((id) => {
+    return sessions.ids.find((id) => {
       const summary = sessions.byId[id]
       const listed = summary?.projectionValues?.agentPreset
       return summary !== undefined && summary.blank && summary.cwd === workspace.path
         && workspace.sessionIds.includes(id) && !archived.includes(id)
         && (options.agentPreset === undefined || typeof listed !== 'string' || listed === options.agentPreset)
-    })
-    return this.createNamed({
-      workspaceId: workspace.workspaceId,
-      ...(blank === undefined ? {} : { sessionId: blank }),
-      ...(options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
     })
   }
 
@@ -338,6 +348,17 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     reuse: Pick<StartSessionOptions, 'agentPreset'>,
   ): Promise<void> {
     const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    // A listed blank is the Session the Host would hand back, and a listed
+    // Session always opens on its own — that is how any saved conversation
+    // opens. So show it now and let session.create confirm it behind the view.
+    // Waiting for that round trip is what made New Session feel frozen
+    // whenever the Host was busy: nothing about the outcome needed it.
+    const blank = this.reusableBlankFor(workspaceId, reuse)
+    if (blank !== undefined) {
+      this.replaceMain(blank, navigation, 'reveal', beforeOpen)
+      void this.confirmLiveBlank(workspaceId, blank, reuse)
+      return
+    }
     let sessionId: SessionId
     try {
       sessionId = await this.connectBlank(workspaceId, reuse)
@@ -349,6 +370,55 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
     if (navigation.aborted) return
     this.replaceMain(sessionId, navigation, 'reveal', beforeOpen)
+  }
+
+  /**
+   * The reusable blank of one Workspace, resolved without a Host round trip.
+   * @param workspaceId - target Workspace, which the snapshot must still list.
+   * @param reuse - requested preset.
+   * @returns the blank's identity, or undefined when the Host would create one.
+   */
+  private reusableBlankFor(workspaceId: WorkspaceId, reuse: Pick<StartSessionOptions, 'agentPreset'>): SessionId | undefined {
+    const workspace = this.workspaces.list.getSnapshot().items
+      .find(item => item.workspaceId === workspaceId)
+    return workspace === undefined ? undefined : this.reusableBlank(workspace, reuse)
+  }
+
+  /**
+   * Name the blank the fast path already opened, and follow the Host when it
+   * declined that blank after all. A failure keeps the existing notice; the
+   * view it opened stays usable because that Session already exists.
+   *
+   * Neither outcome consults the navigation signal: a concurrent restoration
+   * begins its own navigation and aborts this one, while the confirmation still
+   * describes the view on screen. The main reference decides that instead.
+   * @param workspaceId - target Workspace.
+   * @param sessionId - blank already opened.
+   * @param reuse - requested preset.
+   */
+  private async confirmLiveBlank(
+    workspaceId: WorkspaceId,
+    sessionId: SessionId,
+    reuse: Pick<StartSessionOptions, 'agentPreset'>,
+  ): Promise<void> {
+    let created: SessionId
+    try {
+      created = await this.createNamed({
+        workspaceId,
+        sessionId,
+        ...(reuse.agentPreset === undefined ? {} : { agentPreset: reuse.agentPreset }),
+      })
+    } catch (error: unknown) {
+      if (this.mainReference?.sessionId === sessionId) {
+        this.notify({ kind: 'createFailed', message: creationFailureMessage(error) })
+      }
+      return
+    }
+    // The Host can refuse a cached blank and mint another Session. Follow it
+    // only while the fast path's view is still the one on screen.
+    if (created !== sessionId && this.mainReference?.sessionId === sessionId) {
+      this.replaceMain(created, this.lifetime.signal, 'reveal')
+    }
   }
 
   async forkSession(

@@ -22,10 +22,13 @@
  * metadata and the selected effort come from the Host rather than a
  * client-owned vocabulary. A rejected selection announces through the shared
  * transient Toast anchored to the composer card; the in-menu strip with
- * Retry remains the catalog-load surface. While the directory's pending
- * selection is unsettled, the trigger shows a spinner in place of its
- * chevron, and each row whose value that selection carries shows one in place
- * of its check mark.
+ * Retry remains the catalog-load surface. A choice settles the menu on the
+ * click instead of on the Host's acknowledgment: the directory displays the
+ * submitted value at once, so the round trip has nothing left to show, and
+ * every row stays available during it — another choice supersedes the pending
+ * one rather than waiting for it. Until the submission settles, the trigger
+ * shows a spinner in place of its chevron, and each row whose value it
+ * carries shows one in place of its check mark.
  */
 import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
@@ -303,7 +306,11 @@ export function ModelSelect(
   }
 
   const controls: ModelMenuControls = {
-    locked: locked || busy,
+    // Only the owner's lock refuses changes. A selection still awaiting its Host
+    // acknowledgment never blocks the next one: the directory applies each
+    // submission optimistically and keeps the newest, so another choice made
+    // during the round trip simply supersedes it.
+    locked,
     dismiss: () => {
       close()
       triggerRef.current?.focus()
@@ -343,7 +350,7 @@ export function ModelSelect(
     }
     if (pane.kind === 'model' && showSearch && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
-      if (!busy && visibleModels.length > 0) {
+      if (visibleModels.length > 0) {
         const direction = event.key === 'ArrowDown' ? 1 : -1
         setHighlightedIndex((activeModelIndex + direction + visibleModels.length) % visibleModels.length)
         searchRef.current?.focus()
@@ -356,7 +363,7 @@ export function ModelSelect(
       if (event.key === 'Tab' && visibleModels.length === 0) return
       event.preventDefault()
       const highlighted = visibleModels[activeModelIndex]
-      if (!busy && highlighted !== undefined) choose(highlighted)
+      if (highlighted !== undefined) choose(highlighted)
       return
     }
     // Tab settles like Enter and Shift+Tab leaves like Escape, so the menu's
@@ -410,10 +417,7 @@ export function ModelSelect(
 
   const settleSelection = (result: Awaited<ReturnType<ModelSelectInjected['select']>>): void => {
     if (result === undefined) return
-    if (result.ok) {
-      if (rootRef.current !== null) closeAfterSelection()
-      return
-    }
+    if (result.ok) return
     const { error } = result
     toastSeq.current += 1
     setToast({
@@ -426,9 +430,13 @@ export function ModelSelect(
 
   const submit = (selection: ModelSelection): void => {
     lastActionRef.current = 'select'
-    // Disabled option rows cannot retain focus while a selection is pending.
-    setSelectionFocus(true)
-    triggerRef.current?.focus()
+    // Settle the menu on the click rather than on the acknowledgment. The
+    // shared directory displays the submitted selection immediately, so the
+    // Host round trip has nothing left to show; waiting for it here is what
+    // made a switch feel stuck whenever the Host was slow to answer. A refusal
+    // still arrives through the composer Toast and rolls the displayed
+    // selection back.
+    closeAfterSelection()
     void select(selection).then(settleSelection)
   }
 
@@ -594,7 +602,6 @@ export function ModelSelect(
                   aria-activedescendant={activeModelIndex < 0 ? undefined : `${id}-model-${activeModelIndex}`}
                   placeholder={t('search.placeholder')}
                   value={query}
-                  readOnly={busy}
                   onChange={updateQuery}
                 />
                 {query !== '' && (
@@ -602,7 +609,6 @@ export function ModelSelect(
                     type="button"
                     className={css.searchClear}
                     aria-label={t('search.clear')}
-                    disabled={busy}
                     onClick={() => {
                       changeQuery('')
                       searchRef.current?.focus()
@@ -654,13 +660,12 @@ export function ModelSelect(
                             className={clsx(
                               css.option, css.modelOption, selected && css.selected, index === activeModelIndex && css.optionActive,
                             )}
-                            onMouseMove={busy || index === activeModelIndex ? undefined : () => {
+                            onMouseMove={index === activeModelIndex ? undefined : () => {
                               if (showSearch) setHighlightedIndex(index)
                               else itemRefs.current[index]?.focus()
                             }}
                             key={model.id}
                             title={model.name}
-                            disabled={busy}
                             onClick={() => { choose({ provider: group.id, model: model.id }) }}
                           >
                             <span className={css.optionCopy}>
@@ -703,7 +708,6 @@ export function ModelSelect(
                       aria-checked={effectiveEffort === level.effort}
                       className={clsx(css.option, effectiveEffort === level.effort && css.selected)}
                       key={level.key}
-                      disabled={busy}
                       onClick={() => { chooseEffort(level.effort) }}
                     >
                       <span className={css.optionCopy}>

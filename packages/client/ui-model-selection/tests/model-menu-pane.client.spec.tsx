@@ -11,7 +11,7 @@ import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-function setup(autoFocus = true, extraOption?: ReactNode) {
+function setup(autoFocus = true, extraOption?: ReactNode, locked = false) {
   const directory = createSnapshotStore<ModelDirectoryState>({
     current: { provider: 'fixture', model: 'fixture' }, routable: true,
     groups: [{ id: 'fixture', name: 'Fixture', models: [{ id: 'fixture', name: 'Fixture' }] }],
@@ -33,7 +33,7 @@ function setup(autoFocus = true, extraOption?: ReactNode) {
     }
     return options?.fallback ?? null
   }
-  render(<ModelSelect {...responsiveHooks()} locked={false} available directory={directory} load={vi.fn()} select={select}
+  render(<ModelSelect {...responsiveHooks()} locked={locked} available directory={directory} load={vi.fn()} select={select}
     resolveText={text => typeof text === 'string' ? text : text.en} t={makeTranslate(en)} renderSlot={renderSlot} />)
   const trigger = screen.getByRole('button', { name: /^Select model/ })
   fireEvent.click(trigger)
@@ -105,12 +105,22 @@ it('keeps the default press on focusable plugin options that are not buttons', (
   expect(trigger.getAttribute('aria-expanded')).toBe('true')
 })
 
-it('keeps the baseline model-save lock on both summary and detail controls', () => {
+it('leaves both summary and detail controls open while a selection is unsettled', () => {
   const { directory } = setup()
   act(() => { directory.update((state) => { state.pending = { provider: 'fixture', model: 'fixture' } }) })
-  expect(screen.getByRole('menuitem', { name: 'Fixture settings' }).hasAttribute('disabled')).toBe(true)
+  // A submission awaiting its acknowledgment never disables a plugin's own
+  // controls: the next choice supersedes it instead of waiting.
+  expect(screen.getByRole('menuitem', { name: 'Fixture settings' }).hasAttribute('disabled')).toBe(false)
   act(() => { directory.update((state) => { state.pending = null }) })
   fireEvent.click(screen.getByRole('menuitem', { name: 'Fixture settings' }))
   act(() => { directory.update((state) => { state.pending = { provider: 'fixture', model: 'fixture' } }) })
-  expect(screen.getByRole('switch').hasAttribute('disabled')).toBe(true)
+  expect(screen.getByRole('switch').hasAttribute('disabled')).toBe(false)
+})
+
+it('still locks both controls when the owner refuses changes', () => {
+  // The owner's lock disables the seat itself, so no menu (and no plugin
+  // control) can be reached while it holds.
+  const { trigger } = setup(false, undefined, true)
+  expect(trigger.hasAttribute('disabled')).toBe(true)
+  expect(screen.queryByRole('menuitem')).toBeNull()
 })
