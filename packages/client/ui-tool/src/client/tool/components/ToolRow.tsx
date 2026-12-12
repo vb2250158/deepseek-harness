@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useMemo, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   CodeBlock, DiffBlock, DisclosureRow, InspectButton, ReadBlock, SearchBlock,
@@ -220,7 +220,22 @@ export const ToolRow = memo(function ToolRow({
   const outputText = output ?? null
   const card = askQuestionBody ?? terminalBody ?? diffBody ?? readBody ?? imageBody ?? searchBody ?? webBody ?? detailsBody
   const expandable = state !== 'preparing' && (inputRaw !== null || outputText !== null || card !== null)
-  const open = expanded && expandable
+  /**
+   * An image row opens itself. What the model read is the reason to look at the
+   * row at all, so a reader should not have to open every row to see it; the
+   * reader's own collapse wins from then on, and the title keeps its path.
+   */
+  const [imageCollapsed, setImageCollapsed] = useState(false)
+  const imageRevealed = imageBody !== null && !imageCollapsed
+  const open = expandable && (expanded || imageRevealed)
+  const toggleRow = useCallback(() => {
+    if (imageBody !== null && !expanded && !imageCollapsed) {
+      setImageCollapsed(true)
+      return
+    }
+    setImageCollapsed(false)
+    toggleExpand()
+  }, [expanded, imageBody, imageCollapsed, toggleExpand])
   const bodyText = useMemo(
     () => open && card === null && inputRaw !== null ? formatToolBody(variant, inputRaw) : null,
     [card, inputRaw, open, variant],
@@ -469,7 +484,7 @@ export const ToolRow = memo(function ToolRow({
         expandable={expandable}
         expandOnRowClick
         keepContentWhenOpen
-        onToggle={toggleExpand}
+        onToggle={toggleRow}
         collapsedContent={collapsedContent}
       >
         {expandedContent}

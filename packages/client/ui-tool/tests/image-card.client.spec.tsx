@@ -303,11 +303,9 @@ describe('ReadImageRow keyed toolview', () => {
     expect(openFile).toHaveBeenCalledWith('shots/card.png')
   })
 
-  it('expands to the image, dispatched through the tool-owned image slot', () => {
+  it('shows the image without opening the row, and still collapses on request', () => {
     const renderSlot = stubRenderSlot()
     const view = render(<ReadImageRow {...rowProps(settled(), renderSlot)} />)
-    expect(view.container.querySelector('[data-images]')).toBeNull()
-    toggleRow(view)
     expect(view.container.querySelector('[data-images]')).not.toBeNull()
     expect(renderSlot).toHaveBeenLastCalledWith('tool.call.images', {
       images: [{ attachment: sampleImage }],
@@ -315,13 +313,14 @@ describe('ReadImageRow keyed toolview', () => {
       align: 'start',
     })
     expect(view.container.querySelector(`[data-image-id="${sampleImage.attachmentId}"]`)).not.toBeNull()
+    toggleRow(view)
+    expect(view.container.querySelector('[data-images]')).toBeNull()
   })
 
   it('never prints the raw attachment object under the picture', () => {
     // The row's flattened output JSON.stringifies the image block the real content
     // carries, so the card takes its text from the derived envelope instead.
     const view = render(<ReadImageRow {...rowProps(settled(), stubRenderSlot())} />)
-    toggleRow(view)
     const text = view.container.textContent ?? ''
     expect(text).not.toContain('"attachmentId"')
     expect(text).not.toContain('"type": "image"')
@@ -331,7 +330,6 @@ describe('ReadImageRow keyed toolview', () => {
 
   it('shows the full path once, then the image size, under the picture', () => {
     const view = render(<ReadImageRow {...rowProps(settled({ meta: imageMeta({ path: '/w/app/shots/card.png' }) }), stubRenderSlot())} />)
-    toggleRow(view)
     const lines = [...view.container.querySelectorAll('[class*="imageMeta"] > div')].map(line => line.textContent)
     expect(lines).toEqual(['/w/app/shots/card.png', '1496x260px，24588 字节'])
   })
@@ -339,7 +337,6 @@ describe('ReadImageRow keyed toolview', () => {
   it('names the original size of a downscaled image', () => {
     const downscaled = { ...sampleImage, originalDimensions: { width: 2992, height: 520 } }
     const view = render(<ReadImageRow {...rowProps(settled({ content: withImage(downscaled) } as never), stubRenderSlot())} />)
-    toggleRow(view)
     expect(view.container.textContent).toContain('1496x260px（由 2992x520px 缩小），24588 字节')
   })
 
@@ -347,7 +344,6 @@ describe('ReadImageRow keyed toolview', () => {
     const view = render(<ReadImageRow {...rowProps(settled({
       content: [...settled().content, { type: 'text', text: 'analysis: empty card' }],
     } as never), stubRenderSlot())} />)
-    toggleRow(view)
     expect(view.container.textContent).toContain('analysis: empty card')
   })
 
@@ -356,7 +352,6 @@ describe('ReadImageRow keyed toolview', () => {
     // presentation plugin. That must not leave a blank card.
     const emptySlot = vi.fn(() => null)
     const view = render(<ReadImageRow {...rowProps(settled(), emptySlot as never)} />)
-    toggleRow(view)
     expect(emptySlot).toHaveBeenCalled()
     expect(view.container.querySelector('[data-images]')).toBeNull()
     expect(view.container.textContent).toContain('1496x260px，24588 字节')
@@ -364,7 +359,6 @@ describe('ReadImageRow keyed toolview', () => {
 
   it('degrades to the text body when neither the slot nor the loader is supplied', () => {
     const view = render(<ReadImageRow {...rowProps(settled(), undefined)} />)
-    toggleRow(view)
     expect(view.container.querySelector('[data-images]')).toBeNull()
   })
 
