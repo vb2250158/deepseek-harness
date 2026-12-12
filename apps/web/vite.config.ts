@@ -206,7 +206,9 @@ export default defineConfig({
           return isLangChunk ? 'assets/langs/[name]-[hash].js' : 'assets/[name]-[hash].js'
         },
         assetFileNames(asset): string {
-          const fileName = asset.names[0] ?? ''
+          // A CSS asset emitted from a plugin arrives without `names`, so the
+          // font check reads the first name defensively instead of throwing.
+          const fileName = asset.names?.[0] ?? ''
           const isFont = FONT_EXTENSIONS.some(ext => fileName.endsWith(ext))
           return isFont ? 'assets/fonts/[name]-[hash][extname]' : 'assets/[name]-[hash][extname]'
         },
