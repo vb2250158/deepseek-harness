@@ -3,9 +3,8 @@ import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { chromium, type WebSocketRoute } from 'playwright'
 import { expect, it, onTestFailed, onTestFinished } from 'vitest'
-import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import type {} from '@deepseek-ai/dsh-session-title'
-import { launchWebScaffold, readPersistedEvents, seedSession, watchConsole } from './scaffold.ts'
+import { foldStoredSession, launchWebScaffold, readPersistedEvents, seedSession, watchConsole } from './scaffold.ts'
 import { newEnglishPage, saveFailureShot, writeComposerDraft } from './support.ts'
 
 it.each([false, true])('retains the mounted application across WebSocket recovery with an active Session: %s', async (activeSession) => {
@@ -108,12 +107,11 @@ it('keeps a persisted title visible while a reconnected Web Client refreshes its
   const events = await readPersistedEvents(scaffold, id)
   const title = events.findLast(event => event.type === 'session/title')
   if (title?.type !== 'session/title') throw new Error('The canonical fixture needs a recorded title')
-  const handle = await scaffold.ctx.sessionPersistence.open(id, 'read')
-  const { header, inheritedEventCount } = handle
-  await handle.close()
-  const cache = scaffold.ctx.sessionProjectionCache
-  expect(cache.coldSnapshot(header, inheritedEventCount, events).values.title).toBe(title.data.title)
-  await expect.poll(() => cache.cachedSnapshot(header, ['title'])?.values.title).toBe(title.data.title)
+  const data = await scaffold.ctx.sessionData.open(id, { mode: 'read' })
+  const projections = scaffold.ctx.sessionProjections
+  expect(projections.getProjections(data, ['title']).values.title).toBe(title.data.title)
+  await foldStoredSession(scaffold, id)
+  expect(projections.getProjectionsFromCache(data.header, ['title'])?.values.title).toBe(title.data.title)
   const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
   await workspace.attachSession(id)
 

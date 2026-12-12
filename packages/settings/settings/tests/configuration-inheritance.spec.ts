@@ -131,3 +131,34 @@ it.each([0, 13, 190])('bounds composition work for 190 entries with %i config ov
     compose.mockRestore()
   }
 })
+
+it('composes profile and home inheritance separately for flat settings', async () => {
+  const { ctx, profile, home, start } = await configurationFixture({ hmr: false })
+  await ctx.fiber.dispose()
+  writeFileSync(profile.patchPath, JSON.stringify([
+    { id: 'first', config: { ordinary: 'first profile', count: 3 } },
+    { id: 'second', config: { ordinary: 'second profile', count: 4 } },
+  ]))
+  writeFileSync(join(home, appBoot.PROFILE_PATCH_FILENAME), JSON.stringify([
+    { id: 'first', config: { ordinary: 'first home', count: 5 } },
+    { id: 'default-model', config: { provider: 'test', model: 'home override' } },
+  ]))
+  const restored = await start()
+  const compose = vi.spyOn(appBoot, 'composeEntries')
+  try {
+    const rows = restored.configEditor.configuration()
+    expect(Object.fromEntries(rows.map(({ entry, inherited, override }) => [entry.options.id, { inherited, override }])))
+      .toMatchObject({
+        first: { inherited: { ordinary: 'first profile', count: 3 }, override: { ordinary: 'first home', count: 5 } },
+        second: { inherited: { ordinary: 'second' }, override: { ordinary: 'second profile', count: 4 } },
+        'default-model': { inherited: { provider: 'test', model: 'original' }, override: { provider: 'test', model: 'home override' } },
+      })
+    expect(compose).toHaveBeenCalledTimes(2)
+    compose.mockClear()
+    expect(restored.configEditor.configuration(['first', 'default-model']).map(row => row.entry.options.id))
+      .toEqual(rows.filter(row => ['first', 'default-model'].includes(row.entry.options.id)).map(row => row.entry.options.id))
+    expect(compose).toHaveBeenCalledTimes(1)
+  } finally {
+    compose.mockRestore()
+  }
+})

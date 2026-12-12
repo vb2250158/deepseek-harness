@@ -116,13 +116,10 @@ async function harness(rows: readonly Row[], summaryMs = 8, workSliceMs = 8) {
     constructor(sourceCtx: Context) { super(sourceCtx, 'sessionQuery') }
   }
   let source = await ctx.plugin(ListingSource)
-  ctx.provide('sessionProjectionCache', {
-    cachedSnapshot: (header: SessionRecord['header']) => {
-      recordSummary('cold', header.id)
-      return { asOfSeq: -1, values: { sessionListMetadata: { blank: false, lastPromptAt: null } } }
-    },
-    cachedPredecessorTitle: () => undefined,
-  } as never)
+  vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache').mockImplementation((header) => {
+    recordSummary('cold', header.id)
+    return { asOfSeq: -1, values: { sessionListMetadata: { blank: false, lastPromptAt: null } }, meta: {} }
+  })
   const summaryFor = list.summaryFor.bind(list)
   vi.spyOn(list, 'summaryFor').mockImplementation((session) => {
     const summary = summaryFor(session)
@@ -188,8 +185,8 @@ describe('Session-list pages', () => {
       if (id !== 'a' || replaced) return
       replaced = true
       betweenRows(() => {
-        vi.spyOn(h.ctx.sessionProjectionCache, 'cachedSnapshot').mockImplementation(header => ({
-          asOfSeq: -1, values: { sessionListMetadata: { blank: false, lastPromptAt: header.id === 'b' ? 200 : null } },
+        vi.spyOn(h.ctx.sessionProjections, 'getProjectionsFromCache').mockImplementation(header => ({
+          asOfSeq: -1, values: { sessionListMetadata: { blank: false, lastPromptAt: header.id === 'b' ? 200 : null } }, meta: {},
         }))
       })
     }
@@ -498,9 +495,9 @@ describe('Session-list pages', () => {
 
   it.each<Phase>(['live', 'cold'])('keeps old %s blank rows within the workspace limit', async (phase) => {
     const h = await harness(['a', 'b', 'c', 'd'].map(id => ({ id, phase })), 0)
-    const cache = phase === 'cold' ? h.ctx.sessionProjectionCache : h.ctx.sessionProjections
-    vi.spyOn(cache, 'cachedSnapshot').mockReturnValue({
-      asOfSeq: -1, values: { sessionListMetadata: { blank: true, lastPromptAt: null } },
+    const read = phase === 'cold' ? 'getProjectionsFromCache' : 'getProjections'
+    vi.spyOn(h.ctx.sessionProjections, read).mockReturnValue({
+      asOfSeq: -1, values: { sessionListMetadata: { blank: true, lastPromptAt: null } }, meta: {},
     })
     const first = await h.list.page({ paged: true }, pagePolicy)
     expect(first.items.map(row => row.sessionId)).toEqual(['a'])
@@ -542,8 +539,8 @@ describe('Session-list pages', () => {
 
   it('keeps running rows first without moving every attached idle Session into the first page', async () => {
     const h = await harness(['a', 'b', 'c', 'd'].map(id => ({ id, phase: 'live' as const })), 0)
-    vi.spyOn(h.ctx.sessionProjections, 'cachedSnapshot').mockReturnValue({
-      asOfSeq: -1, values: { sessionListMetadata: { blank: false, lastPromptAt: null } },
+    vi.spyOn(h.ctx.sessionProjections, 'getProjections').mockReturnValue({
+      asOfSeq: -1, values: { sessionListMetadata: { blank: false, lastPromptAt: null } }, meta: {},
     })
     h.agents.get('d')!.status = 'running'
     const first = await h.list.page({ paged: true }, pagePolicy)
@@ -557,7 +554,7 @@ describe('Session-list pages', () => {
     records.forEach((record, i) => {
       record.header = { ...record.header, createdAt: i, cwd: i % 2 === 0 ? '/a' : '/b' }
     })
-    const cache = vi.spyOn(h.ctx.sessionProjectionCache, 'cachedSnapshot')
+    const cache = vi.spyOn(h.ctx.sessionProjections, 'getProjectionsFromCache')
     const first = await h.list.page({ paged: true }, pagePolicy)
     expect(first.items.map(row => row.sessionId)).toEqual(['row-5', 'row-4'])
     expect(cache).toHaveBeenCalledTimes(8)

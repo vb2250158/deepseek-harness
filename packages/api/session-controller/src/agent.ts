@@ -343,7 +343,7 @@ export class ApiSessionAgentController {
           isSeeded: false,
         })
         const replacement = StoredSession.fromData(
-          new ArraySessionData({ header, inheritedEventCount: SessionLogOffset(0), events: [] }),
+          new ArraySessionData({ header, inheritedEventCount: SessionLogOffset(0), events: [] }, this.ctx.sessionData),
           { mode: 'create' },
         )
         appendResetSettings(replacement, events)
@@ -493,6 +493,7 @@ export class ApiSessionAgentController {
       if (!await this.namesDirectory(observed.header.cwd, request.cwd)) {
         throw new ApiSessionCwdConflict(sessionId, request.cwd, observed.header.cwd)
       }
+      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       reusable = request.reusable(sessionId) && !observed.events.some(isConversationActivityEvent)
     }
     const composition = await this.composeAgent(request.agentPreset)

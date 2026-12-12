@@ -706,7 +706,7 @@ describe('SkillRegistry registry', () => {
     expect(stable.listCalls).toBe(2)
   })
 
-  it('discovers a lookup in a non-local environment again on every read, keeping the host lookup cached', async () => {
+  it('discovers a lookup in a non-local execution host again on every read, keeping the local host lookup cached', async () => {
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
     const lookups: SkillLookupOptions[] = []
@@ -720,12 +720,12 @@ describe('SkillRegistry registry', () => {
         return undefined
       },
     })
-    const remote = { cwd: '/srv/app', environment: 'build' }
+    const remote = { cwd: '/srv/app', host: 'build' }
     expect(await ctx.skills.snapshot(remote)).toMatchObject({ complete: true, skills: [{ name: 'counted-skill' }] })
     await ctx.skills.list(remote)
     await ctx.skills.list({ cwd: '/srv/app' })
     await ctx.skills.list({ cwd: '/srv/app' })
-    expect(lookups.map(options => options.environment)).toEqual(['build', 'build', undefined])
+    expect(lookups.map(options => options.host)).toEqual(['build', 'build', undefined])
   })
 
   it('keeps candidates from incomplete provider observations loadable without caching them', async () => {
@@ -761,12 +761,12 @@ describe('SkillRegistry registry', () => {
     const local = Promise.withResolvers<SkillCandidate[]>()
     const provider = new MemoryProvider([])
     const list = vi.spyOn(provider, 'list')
-      .mockImplementation(options => options?.environment === undefined
+      .mockImplementation(options => options?.host === undefined
         ? local.promise
         : Promise.resolve([memorySkill('remote', 'Remote', 10)]))
     registerProvider(ctx, provider)
     const pending = ctx.skills.list({ cwd: '/work' })
-    const remote = ctx.skills.list({ cwd: '/work', environment: 'remote' })
+    const remote = ctx.skills.list({ cwd: '/work', host: 'remote' })
     local.resolve([memorySkill('local', 'Local', 10)])
     expect(await remote).toMatchObject([{ name: 'remote' }])
     expect(await pending).toMatchObject([{ name: 'local' }])
@@ -1173,6 +1173,16 @@ describe('renderSkillContent', () => {
       '</skill_instructions>',
       '</skill_content>',
     ].join('\n'))
+  })
+
+  it('gives the host of a directory that names one', () => {
+    const text = renderSkillContent({
+      name: 'remote-skill',
+      provider: 'memory',
+      resourceBase: { kind: 'directory', path: '/srv/<app>', host: 'build<1>' },
+      content: 'Body.',
+    })
+    expect(text).toContain('Base directory for this skill: /srv/&lt;app&gt; on host "build&lt;1&gt;"\n')
   })
 
   it('renders url and opaque resource hints', () => {

@@ -67,7 +67,9 @@ export class SessionControlController {
     const selection = compact ? this.ctx.sessionProjections.controlKeys() : undefined
     const deferredKeys = selection === undefined ? [] : [...selection.deferred]
     for (const session of sessions) {
-      const snapshot = this.ctx.sessionProjections.snapshot(session, selection?.eager)
+      const snapshot = this.ctx.sessionProjections.getProjections(session, selection?.eager)
+      // A unit stopped by a failed transition fails the baseline as its own fold did.
+      if ('error' in snapshot) throw snapshot.error
       blocks[session.id] = {
         asOfSeq: snapshot.asOfSeq,
         ...(deferredKeys.length === 0 ? {} : { deferredKeys }),

@@ -8,7 +8,7 @@ import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { checkpointRowsOf, createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { TestSessionQueryEngine } from './test-service.ts'
 
@@ -53,8 +53,8 @@ describe('Session-list metadata', () => {
     expect(read(session)).toBe(active)
     const latest = prompt(session)
     expect(read(session)).toEqual({ blank: false, lastPromptAt: latest.time })
-    expect(ctx.sessionProjections.snapshot(session).values.sessionListMetadata).toEqual(read(session))
-    expect(ctx.sessionProjections.checkpoint(session).sessionListMetadata?.ver).toBe(2)
+    expect(ctx.sessionProjections.getProjections(session).values.sessionListMetadata).toEqual(read(session))
+    expect(checkpointRowsOf(ctx, session).sessionListMetadata?.ver).toBe(2)
   })
 
   it('keeps explicit command conversations nonblank after the metadata owner moves', async () => {
@@ -67,8 +67,8 @@ describe('Session-list metadata', () => {
     expect(activity).toEqual({ blank: false, lastPromptAt: null, lastActivityAt: event.time })
     session.append('command/done', { commandId, kind: 'success', text: 'Done.' })
     expect(ctx.sessionQuery.getListMetadata(session)).toBe(activity)
-    expect(ctx.sessionProjections.snapshot(session).values.sessionListMetadata).toEqual(activity)
-    expect(ctx.sessionProjections.checkpoint(session).sessionListMetadata?.ver).toBe(2)
+    expect(ctx.sessionProjections.getProjections(session).values.sessionListMetadata).toEqual(activity)
+    expect(checkpointRowsOf(ctx, session).sessionListMetadata?.ver).toBe(2)
   })
 
   it('releases the projection registration when the query service is disposed', async () => {
@@ -76,11 +76,11 @@ describe('Session-list metadata', () => {
     const fiber = await ctx.plugin(TestSessionQueryEngine)
     const session = await createLiveSession(ctx, { id: brandString<SessionId>('list-metadata-released-registration') })
     session.append('turn/start', { turn: 1 })
-    expect(ctx.sessionProjections.snapshot(session).values.sessionListMetadata)
+    expect(ctx.sessionProjections.getProjections(session).values.sessionListMetadata)
       .toEqual({ blank: false, lastPromptAt: null })
 
     await fiber.dispose()
-    expect(ctx.sessionProjections.snapshot(session).values).not.toHaveProperty('sessionListMetadata')
+    expect(ctx.sessionProjections.getProjections(session).values).not.toHaveProperty('sessionListMetadata')
   })
 
   it('folds existing live history when the query service starts', async () => {

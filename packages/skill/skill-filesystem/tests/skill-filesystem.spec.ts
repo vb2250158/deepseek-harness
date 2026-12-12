@@ -437,16 +437,42 @@ describe('FileSystemSkillProvider', () => {
     expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['good-skill'])
   })
 
-  it.each([false, true])('publishes regular-file paths for linked skills while retaining their resource roots (filesystem service: %s)', async (withFileSystem) => {
+  it.for([
+    { kind: 'directory', withFileSystem: false },
+    { kind: 'directory', withFileSystem: true },
+    { kind: 'file', withFileSystem: false },
+    { kind: 'file', withFileSystem: true },
+  ])('publishes regular-file paths for linked $kind skills while retaining resource roots (filesystem service: $withFileSystem)', async ({ kind, withFileSystem }, context) => {
     const home = await tempDir('skill-symlink-home')
     const external = await tempDir('skill-symlink-external')
-    await writeSkill(external, 'linked-dir', 'Linked directory')
-    await writeFlatSkill(external, 'linked-flat', 'Linked flat')
-    await mkdir(join(home, '.dsh/skills'), { recursive: true })
-    await symlink(join(external, 'linked-dir'), join(home, '.dsh/skills/linked-dir'))
-    await symlink(join(external, 'linked-flat.md'), join(home, '.dsh/skills/linked-flat.md'))
-    await symlink(join(external, 'missing'), join(home, '.dsh/skills/broken-link'))
-    await symlink('/dev/null', join(home, '.dsh/skills/device-link'))
+    const root = join(home, '.dsh/skills')
+    await mkdir(root, { recursive: true })
+    let name: string
+    let path: string
+    let resourceRoot: string
+    if (kind === 'directory') {
+      name = 'linked-dir'
+      await writeSkill(external, name, 'Linked directory')
+      resourceRoot = join(root, name)
+      path = join(external, name, 'SKILL.md')
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      await symlink(join(external, name), resourceRoot, linkType)
+      await symlink(join(external, 'missing'), join(root, 'broken-link'), linkType)
+      if (process.platform !== 'win32') await symlink('/dev/null', join(root, 'device-link'))
+    } else {
+      name = 'linked-flat'
+      await writeFlatSkill(external, name, 'Linked flat')
+      path = join(external, 'linked-flat.md')
+      resourceRoot = root
+      try {
+        await symlink(path, join(root, 'linked-flat.md'), 'file')
+      } catch (error) {
+        if (process.platform === 'win32' && error instanceof Error && 'code' in error && error.code === 'EPERM') {
+          context.skip('Windows denied creation of the file symlink fixture')
+        }
+        throw error
+      }
+    }
 
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
@@ -462,19 +488,18 @@ describe('FileSystemSkillProvider', () => {
 
     try {
       const catalog = await ctx.skills.list()
-      expect(catalog.map(skill => skill.name)).toEqual(['linked-dir', 'linked-flat'])
-      for (const name of ['linked-dir', 'linked-flat']) {
-        const path = name === 'linked-dir' ? join(external, name, 'SKILL.md') : join(external, `${name}.md`)
-        expect(catalog.find(skill => skill.name === name)?.path).toBe(path)
-        const loaded = await ctx.skills.get(name)
-        expect(loaded?.path).toBe(path)
-        expect(loaded?.resourceBase).toEqual({ kind: 'directory', path: name === 'linked-dir' ? join(home, '.dsh/skills', name) : join(home, '.dsh/skills') })
-        expect((await lstat(path)).isFile()).toBe(true)
+      expect(catalog.map(skill => skill.name)).toEqual([name])
+      expect(catalog[0]?.path).toBe(path)
+      const loaded = await ctx.skills.get(name)
+      expect(loaded?.path).toBe(path)
+      expect(loaded?.resourceBase).toEqual({ kind: 'directory', path: resourceRoot })
+      expect((await lstat(path)).isFile()).toBe(true)
+      if (kind === 'file') {
+        await writeFile(join(external, 'replacement.md'), '---\nname: linked-flat\ndescription: Replacement\n---\n\nReplacement body.\n')
+        await rm(join(root, 'linked-flat.md'))
+        await symlink(join(external, 'replacement.md'), join(root, 'linked-flat.md'), 'file')
+        expect((await ctx.skills.get(name))?.content).toBe('Replacement body.')
       }
-      await writeFile(join(external, 'replacement.md'), '---\nname: linked-flat\ndescription: Replacement\n---\n\nReplacement body.\n')
-      await rm(join(home, '.dsh/skills/linked-flat.md'))
-      await symlink(join(external, 'replacement.md'), join(home, '.dsh/skills/linked-flat.md'))
-      expect((await ctx.skills.get('linked-flat'))?.content).toBe('Replacement body.')
     } finally {
       await fiber.dispose()
     }
@@ -715,7 +740,9 @@ describe('FileSystemSkillProvider', () => {
   it('marks an unexpected native skill-file read failure incomplete', async () => {
     const home = await tempDir('skill-native-read-failure')
     const root = join(home, '.agents/skills')
-    await mkdir(join(root, 'broken-skill/SKILL.md'), { recursive: true })
+    await mkdir(join(root, 'broken-skill'), { recursive: true })
+    const brokenSkillFile = join(root, 'broken-skill/SKILL.md')
+    await symlink(brokenSkillFile, brokenSkillFile, process.platform === 'win32' ? 'junction' : 'file')
     await writeSkill(join(home, '.dsh/skills'), 'healthy-skill', 'Healthy native root')
     const ctx = await setupLocal(home)
 
@@ -849,7 +876,7 @@ describe('FileSystemSkillProvider', () => {
     emitObserved(join(root, 'observed-skill/references/notes.md'), { name: 'write' })
     emitObserved(join(home, '.dsh/skills/.system/SKILL.md'), { name: 'write' })
     emitObserved(join(root, 'flat-skill.md'), { name: 'write' })
-    emitObserved(path, { name: 'write', environment: 'build-host' })
+    emitObserved(path, { name: 'write', host: 'build-host' })
     ctx.emit(
       'fs/observed',
       { targetKey: path as never, displayPath: path },
@@ -942,7 +969,7 @@ describe('FileSystemSkillProvider', () => {
     const root = join(home, '.dsh/skills')
     await writeSkill(external, 'linked-skill', 'First linked description')
     await mkdir(root, { recursive: true })
-    await symlink(join(external, 'linked-skill'), join(root, 'linked-skill'))
+    await symlink(join(external, 'linked-skill'), join(root, 'linked-skill'), process.platform === 'win32' ? 'junction' : 'dir')
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
     const fiber = await ctx.plugin(SkillFileSystem, {
@@ -1038,5 +1065,66 @@ describe('FileSystemSkillProvider', () => {
         process.env.DSH_BUNDLED_SKILL_DIR = previousBundledSkillDir
       }
     }
+  })
+
+  it('handles filesystem-backed skill disappearance, non-file, non-text, and transient errors during get()', async () => {
+    const home = await tempDir('skill-get-fs-edge')
+    const root = join(home, '.dsh/skills')
+    await writeSkill(root, 'ephemeral-skill', 'Ephemeral skill')
+    const ctx = new Context()
+    const fsFiber = await ctx.plugin(TestFileSystem)
+    onTestFinished(() => fsFiber.dispose())
+    const fs = ctx.fs as TestFileSystem
+    const provider = new SkillFileSystem.FileSystemSkillProvider(
+      ctx,
+      { invalidate: () => {}, signal: new AbortController().signal },
+      { dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false },
+    )
+    onTestFinished(() => provider.dispose())
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    onTestFinished(() => { warn.mockRestore() })
+
+    const listed = await provider.list({})
+    const candidates = Array.isArray(listed) ? listed : listed.candidates
+    const candidate = candidates.find(s => s.name === 'ephemeral-skill')
+    expect(candidate).toBeDefined()
+
+    const skillPath = join(root, 'ephemeral-skill/SKILL.md')
+
+    // Transient resolve/stat/read errors propagate from get().
+    for (const failures of [fs.errorResolvePaths, fs.errorStatPaths, fs.errorReadPaths]) {
+      failures.add(skillPath)
+      await expect(provider.get(candidate!, {})).rejects.toThrow('temporarily failed')
+      failures.clear()
+    }
+
+    // Absent resolve/stat/read errors return undefined.
+    for (const absent of [fs.failResolvePaths, fs.failStatPaths, fs.missingReadPaths]) {
+      absent.add(skillPath)
+      expect(await provider.get(candidate!, {})).toBeUndefined()
+      absent.clear()
+    }
+
+    // Non-file stat returns undefined.
+    fs.statOverrides.set(skillPath, { version: brandString<FsVersion>('dir'), type: 'directory', size: 0 })
+    expect(await provider.get(candidate!, {})).toBeUndefined()
+    fs.statOverrides.delete(skillPath)
+
+    // Non-text content warns and returns undefined.
+    await writeFile(skillPath, 'bad\uFFFDtext')
+    expect(await provider.get(candidate!, {})).toBeUndefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed to read text file'))
+
+    // Disappeared file returns undefined.
+    await rm(skillPath)
+    expect(await provider.get(candidate!, {})).toBeUndefined()
+  })
+
+  it('forwards cancellation during providerless local host discovery', async () => {
+    const home = await tempDir('skill-local-abort')
+    await writeSkill(join(home, '.dsh/skills'), 'local-skill', 'Local skill')
+    const ctx = await setupLocal(home)
+    const controller = new AbortController()
+    expect((await ctx.skills.list({ signal: controller.signal })).map(skill => skill.name)).toEqual(['local-skill'])
   })
 })
