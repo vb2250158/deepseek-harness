@@ -1,5 +1,9 @@
 # AGENTS.md
 
+> 本工作区 Agent 的身份与作业规约见 [.workbuddy/PROMPT.md](.workbuddy/PROMPT.md)（大肥鱼人格、交付口径）。
+> 记忆读写只走 Rabi 接口 `node .workbuddy/tools/rabi-memory.mjs`，角色 `GrokDaFeiYu`；
+> 不要往 `.workbuddy/memory/YYYY-MM-DD.md` 手写日期日志。
+
 DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.md](docs/architecture.md) before changing `packages/`; follow [docs/AGENTS.md](docs/AGENTS.md) for documentation.
 
 ## 环境与插件维护
@@ -10,21 +14,25 @@ DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.
 
 维护交付以本机绑定的实际运行入口为准。源码 Web 环境使用官方源码入口和必要的 Host、Client、Web 编译；完整安装包及其它产品形态按明确需求处理，具体范围见上述技能。
 
-已授权的本机和跨机更新可在会话运行期间安装和重启。按维护流程保存原会话与待处理输入，切换后恢复服务和原会话，逐项回读结果。
+已授权的本机和跨机更新可在会话期间安装和重启。重启走 `~/.dsh/restart/restart-with-recovery.mjs`：`snapshot` 记录活跃会话，`restart` 在步边界重试，`verify` 核对存活。
 
-**需要重新部署才生效的改动，由 Agent 自己部署完再交付，不等用户提起。** 改到源码不等于交付：源码 Web 的 Host 与 Client 产物、部署候选、运行中的实例各自独立，只改工作区文件时用户看到的仍是旧行为。交付前先判断这份改动要落在哪一环（`lib` 产物、Web 构建、部署候选、运行实例），缺哪一环就补哪一环——包括重新部署正式实例并重启。重启会打断正在运行的会话与待处理输入：重启前记下被打断的会话与待提交内容，重启后恢复服务并回到那些会话，逐项回读确认恢复到位，再结束交付。不要以「怕打断」为由留下未生效的改动；打断照常处理，跳过部署才是问题。
+**实装不排队等空闲。** 会话、历史和已排队输入由 DSH 持久化，所以运行中的实例可以随时停：先 `snapshot` 记下活跃会话与待处理输入，再停止实例完成实装，启动后回读被打断的会话即可。守卫因忙碌拒绝停机不是「以后再说」的理由——它是提醒先保存，不是禁止停止：先保存再停，不要在守卫的拒绝上空等，也不要为了等一个「全空闲窗口」把已验证的候选压上几小时。停完当场实装，不要留下「已排队、等空闲」这种半成品状态。
+
+**需要重新部署才生效的改动，由 Agent 自己部署完再交付，不等用户提起。** 改到源码不等于交付：源码 Web 的 Host 与 Client 产物、部署候选、运行中的实例各自独立，只改工作区文件时用户看到的仍是旧行为。交付前先判断这份改动要落在哪一环（`lib` 产物、Web 构建、部署候选、运行实例），缺哪一环就补哪一环——包括重新部署正式实例并重启。重启会打断生成中的回复，这是可接受代价：被打断的会话在重启后可回读继续。不要以「怕打断」为由推迟部署。
 
 本维护 fork 只验证 [tested-environment.json](tested-environment.json) 声明的当前宿主和运行环境，不维护旧宿主、多运行时或跨平台兼容矩阵。测试范围及社区反馈处理见[测试策略](docs/testing.md)。
 
 ## Coding standards
 
-**Read and follow [DSH Core Guidelines](docs/core-guidelines/README.md) when coding.**
+**Read and follow [DSH Core Guidelines](docs/core-guidelines/README.md) when writing code.**
 
 Read [docs/defensive-patterns/README.md](docs/defensive-patterns/README.md) before changing a package surface, remote service, client component or state, conversation or Session behavior, or lifecycle, concurrency, subprocess, and teardown code. Apply its [review principles](docs/defensive-patterns/README.md#why-these-rules) at the owning boundary, reusing established typed guarantees.
 
 ## Pre-stable APIs and released Session data
 
 Public APIs are pre-stable; update every consumer. Follow [version/status](docs/session-format-status.md) and [type acknowledgements](docs/cookbook/reviewing-persistence-type-changes.md). [Adjacent migration](.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.md) may add a version-named successor while preserving committed generations as immutable history; runtime compatibility follows the declared reader policy. SQLite uses monotonic `SCHEMA_VERSION`.
+
+Acknowledge [declared persistence-type changes](docs/cookbook/reviewing-persistence-type-changes.md).
 
 Record each externally perceptible breaking change immediately in an [upgrade guide](.agents/skills/dsh-create-upgrade-guide/SKILL.md).
 
@@ -185,8 +193,7 @@ Real-API tests/demos read `DEEPSEEK_API_KEY`, optional `DEEPSEEK_BASE_URL`, and 
 - **Both SDKs project the loop.** Agent-loop, session-lifecycle, and `SessionEventMap` changes update the TypeScript and Python SDK expected outputs in the same PR; run their dedicated SDK snapshot checks because `pnpm run test` covers neither ([surfaces](docs/testing.md#when-a-snapshot-test-is-required)).
 - **Choose PR history deliberately.** Split independent changes and fix the introducing PR before propagation. Rebase branches with `rerere.enabled`; merge-forward only on the PR author's explicit request, keeping in-progress checkpoints. Rewrites use `--force-with-lease`, abort on remote movement, never raw `--force` ([rationale](.agents/notes/implemented/process/2026-11-19-prefer-rebase-with-rerere.md)).
 - **Labels:** one PR `kind/*`, all material `area/*`, and native Issue Type ([taxonomy](.agents/notes/implemented/process/2026-08-08-unified-github-label-taxonomy.md)).
-- **PR descriptions:** write and update each with [dsh-pr-description](.agents/skills/dsh-pr-description/SKILL.md).
-- **Public content:** apply [dsh-public-content-check](.agents/skills/dsh-public-content-check/SKILL.md) before committing.
+- **PR descriptions:** write and update every PR description with [dsh-pr-description](.agents/skills/dsh-pr-description/SKILL.md).
 - TODO markers: `FIXME`/`TODO`/`XXX` by urgency ([semantics](docs/development.md)).
 - Files end with exactly one trailing newline; pre-commit and CI gate it with `git diff --check`.
 
