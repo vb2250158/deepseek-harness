@@ -1,0 +1,34 @@
+/* Session-row model badge: the vendor mark sits in its own 16px cell beside
+ * the state dot's cell, so titles keep one leading offset whichever cells a row
+ * fills. The mark rides the tertiary label tone for the same reason the state
+ * dot does not carry a fill of its own: a passive row fact must not read as an
+ * alert. */
+.badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* Hover-card line: the same mark one size down, then the vendor and model ids
+ * beside it. Sits with the card's other caption lines and wraps rather than
+ * clipping a long model id. */
+.hoverLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-hovercard-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.hoverMark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--dsw-alias-hovercard-label-tertiary);
+}

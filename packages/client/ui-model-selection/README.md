@@ -53,6 +53,12 @@ Contributions must render non-interactive inline content, such as a colored name
 
 Import this package's `/client` declarations type-only, then register through `ctx.slots.inject('conversation.input.model.label', () => ctx.slots.register({ name: 'conversation.input.model.label' }, ModelLabel))`. Derive `ModelLabel` props from `PropsRuntime<'conversation.input.model.label'>`; use provider IDs to choose CSS Module classes and retain `model.name` as the text. Registration follows the declaration and contributing plugin lifetimes. Without a component replacement, styles can target the enclosing label's `data-provider-id` and `data-model-id` attributes in all three placements.
 
+### Session row model badge
+
+Every Session row in the sidebar carries the brand mark of the model it routes through, in the row's persistent badge strip before the title (`sidebar.session.row.badges`), and its hover card spells the same choice out as vendor plus model id (`sidebar.session.row.hover`). Both read the durable `modelSelection` projection the Host already publishes for listed Sessions: the pending choice, else the model the latest request recorded. A Session with neither — a new Session before its first send — shows no mark.
+
+The mark is the vendor outline in the row's tertiary tone, so the artwork never competes with the row's own state dot, and a provider this package has no artwork for renders the shared model glyph rather than a guessed brand. Brand artwork lives in `brand-artwork.ts`, copied from the `simple-icons` set the repository pins (CC0-1.0); each mark remains the trademark of its owner and only names the provider. Neither seat retains, opens, or loads the catalog for its Session — mounting a row reads the list snapshot and nothing else.
+
 ### Unroutable sessions
 
 Catalog availability does not block sending with a saved selection; request execution reports missing credentials or unavailable models. Refreshes and refresh failures retain the last displayed selection and groups. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.

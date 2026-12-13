@@ -53,6 +53,12 @@ composer 菜单中的模型名称和推理等级均使用 400（regular）字重
 
 以 type-only 方式导入本包的 `/client` 声明，再通过 `ctx.slots.inject('conversation.input.model.label', () => ctx.slots.register({ name: 'conversation.input.model.label' }, ModelLabel))` 注册。`ModelLabel` 的 props 从 `PropsRuntime<'conversation.input.model.label'>` 派生；用提供方 ID 选择 CSS Module 类，并保留 `model.name` 作为文字。注册随声明和贡献插件的生命周期清理。不替换组件时，样式也可以在三个显示位置通过名称外层的 `data-provider-id` 和 `data-model-id` 属性定位。
 
+### 会话行的模型品牌标记
+
+侧边栏里每个会话行都在标题前的常驻角标区（`sidebar.session.row.badges`）显示它所使用模型的品牌图标，悬停卡片再以「厂商 + 模型 ID」把它写清楚（`sidebar.session.row.hover`）。两者都读取 Host 已为列表中的会话发布的 `modelSelection` 投影：优先待生效的选择，其次是最近一次请求记录的模型。两者皆无时（首次发送前的新会话）不显示标记。
+
+标记用会话行的三级文字色绘制厂商轮廓，不与行自身的状态点抢注意力；本包没有对应图标的提供方显示通用模型图标，而不是猜测一个品牌。品牌图形放在 `brand-artwork.ts`，取自仓库所固定的 `simple-icons` 集合（CC0-1.0）；每个标记仍属其所有者商标，仅用于标示提供方。这两个座位都不会保留、打开会话或为其加载目录：挂载一行只读取列表快照。
+
 ### 不可路由的会话
 
 目录可用性不会阻止使用已保存选择发送消息；请求执行负责报告凭据缺失或模型不可用。刷新及刷新失败期间保留上次显示的选择和分组。Host 重置时清空这些显示。退登后选择器隐藏账号提供方，同时保留已保存的提供方／模型 ID 和推理强度。再次登录且该模型可用时恢复目录名称。既有会话日志保持不变。

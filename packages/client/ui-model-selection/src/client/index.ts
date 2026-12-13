@@ -16,6 +16,8 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 // Type-only: pulls the ui-conversation SlotMap merge (the input.model seat).
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+// Type-only: pulls the ui-workspace SlotMap merge (the Session row's badge and hover seats).
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -26,7 +28,9 @@ import { modelSelectable, type ModelDirectoryState } from './directory.ts'
 import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
-import { en, ja, es, fr, de, ru, pt, zh, type ModelKey } from './locales.ts'
+import { SessionModelBadge } from './SessionModelBadge.tsx'
+import { SessionModelHover } from './SessionModelHover.tsx'
+import { NS, en, ja, es, fr, de, ru, pt, zh, type ModelKey } from './locales.ts'
 import { orderModelProviders } from './provider-order.ts'
 
 export { ModelDirectory } from './directory.ts'
@@ -98,9 +102,6 @@ function selectionOf(state: ModelDirectoryState, id: string): ModelSelection | u
   }
   return undefined
 }
-
-/** Dictionary namespace owned by this plugin. */
-const NS = 'model'
 
 /**
  * Required services: the contribution registry, the seat's slot registry, locale, the service's own faces, and the
@@ -195,5 +196,23 @@ export function apply(ctx: ClientContext): void {
         }
       },
     }, ModelSelect))
+  })
+
+  // Entry 3: the Session row's model badge and the hover-card line that spells
+  // the same choice out. Both read the listed Session's own `modelSelection`
+  // projection, so a row says which model it routes through without opening,
+  // retaining, or loading the catalog for that Session.
+  ctx.inject(['slots'], (scope: ClientContext) => {
+    scope.slots.inject('sidebar.session.row.badges', () => scope.slots.register({
+      name: 'sidebar.session.row.badges',
+      id: 'session-model-brand',
+      order: 10,
+      locale: NS,
+    }, SessionModelBadge))
+    scope.slots.inject('sidebar.session.row.hover', () => scope.slots.register({
+      name: 'sidebar.session.row.hover',
+      id: 'session-model-line',
+      order: 10,
+    }, SessionModelHover))
   })
 }
