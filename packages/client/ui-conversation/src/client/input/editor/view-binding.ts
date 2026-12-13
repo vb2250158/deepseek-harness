@@ -151,10 +151,9 @@ export function installDraftKeymap(
         keyboard.steerQueue()
         return
       }
-      if (g.uploadsPending) {
-        g.showToast(g.uploadsHeldText)
-        return
-      }
+      // An upload still in flight never holds Enter: the message is echoed at
+      // once and the send follows its own receipts, so the composer keeps
+      // accepting input while the bytes travel.
       keyboard.submit(resolveSubmitMode(
         g.busyEnter,
         g.running,

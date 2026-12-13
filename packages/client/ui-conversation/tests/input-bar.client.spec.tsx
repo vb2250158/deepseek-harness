@@ -265,10 +265,8 @@ function bench(over?: BenchOptions) {
   // plain-phase drafts only: cases that claim a command or freeze the machine
   // query the DOM directly.
   const composerLocked = over?.disabled === true || over?.inert === true || over?.blocked !== undefined
-  const uploadsPending = (over?.attachments ?? []).some(attachment => attachment.kind === 'file'
-    ? over?.fileUploads?.[attachment.id]?.status !== 'ready'
-    : over?.fileUploads?.[attachment.id] !== undefined && over.fileUploads[attachment.id]?.status !== 'ready')
-  const plainMessageDraft = sendableDraft && !uploadsPending && !(over?.draft?.trimStart().startsWith('/') ?? false)
+  // An upload in flight never decides the label: the send starts at once.
+  const plainMessageDraft = sendableDraft && !(over?.draft?.trimStart().startsWith('/') ?? false)
   const primaryLabel = primaryStops
     ? '停止生成'
     : over?.retryableFailure !== undefined && !sendableDraft && over.running !== true && over.subagent === undefined && !composerLocked
@@ -1326,22 +1324,26 @@ describe('running and lock semantics', () => {
     expect(claimed.view.container.querySelector('button[aria-label="插话发送"]')).toBeNull()
   })
 
-  it('running Send keeps the plain label while a file upload is still pending', () => {
+  it('running Send stays available while a file upload is still pending', () => {
     const file = { kind: 'file' as const, id: 'file-1' as DraftAttachmentId, file: new File(['x'], 'note.txt', { type: 'text/plain' }) }
     const pending = bench({
       running: true, busyEnter: 'steer', draft: '带附件', attachments: [file],
       fileUploads: { [file.id]: { status: 'uploading', loaded: 0 } },
     })
-    expect(pending.button.getAttribute('aria-label')).toBe('发送消息')
-    expect(pending.button.disabled).toBe(true)
+    // The message is echoed at once and follows its own receipts, so an upload
+    // in flight never disables Send; the button only reports that state.
+    expect(pending.button.getAttribute('aria-label')).toBe('插话发送')
+    expect(pending.button.disabled).toBe(false)
+    expect(pending.button.hasAttribute('data-uploads-pending')).toBe(true)
 
-    // A failed upload holds the same gate until it is retried or removed.
+    // A failed upload does not hold the gate either: it is retried in the
+    // background, or reported by the send that was waiting on it.
     const failed = bench({
       running: true, busyEnter: 'steer', draft: '带附件', attachments: [file],
       fileUploads: { [file.id]: { status: 'error', message: 'upload failed' } },
     })
-    expect(failed.button.getAttribute('aria-label')).toBe('发送消息')
-    expect(failed.button.disabled).toBe(true)
+    expect(failed.button.getAttribute('aria-label')).toBe('插话发送')
+    expect(failed.button.disabled).toBe(false)
 
     const ready = bench({
       running: true, busyEnter: 'steer', draft: '带附件', attachments: [file],
@@ -1349,9 +1351,10 @@ describe('running and lock semantics', () => {
     })
     expect(ready.button.getAttribute('aria-label')).toBe('插话发送')
     expect(ready.button.disabled).toBe(false)
+    expect(ready.button.hasAttribute('data-uploads-pending')).toBe(false)
   })
 
-  it('running Send waits for an uploading image and treats an image without an upload as ready', () => {
+  it('running Send stays available while an image uploads, and an image without an upload is ready', () => {
     const image = {
       kind: 'image' as const,
       id: 'image-1' as DraftAttachmentId,
@@ -1362,8 +1365,9 @@ describe('running and lock semantics', () => {
       running: true, busyEnter: 'steer', draft: '带图', attachments: [image],
       fileUploads: { [image.id]: { status: 'uploading', loaded: 0 } },
     })
-    expect(uploading.button.getAttribute('aria-label')).toBe('发送消息')
-    expect(uploading.button.disabled).toBe(true)
+    expect(uploading.button.getAttribute('aria-label')).toBe('插话发送')
+    expect(uploading.button.disabled).toBe(false)
+    expect(uploading.button.hasAttribute('data-uploads-pending')).toBe(true)
 
     // A subagent continuation's image has no upload and travels inline.
     const inline = bench({ running: true, busyEnter: 'steer', draft: '带图', attachments: [image] })
@@ -1371,7 +1375,7 @@ describe('running and lock semantics', () => {
     expect(inline.button.disabled).toBe(false)
   })
 
-  it('explains on Enter why uploads hold the send, naming a Host refusal', () => {
+  it('sends on Enter while an upload is still in flight and names a Host refusal', () => {
     const limits = {
       maxImageBytes: 1024 * 1024,
       maxImagesPerMessage: 2,
@@ -1386,19 +1390,19 @@ describe('running and lock semantics', () => {
       file: new File(['x'], 'wide.png', { type: 'image/png' }),
       previewUrl: 'blob:wide',
     }
-    const enterWith = (upload: NonNullable<BenchOptions['fileUploads']>[string]): string | null => {
+    const enterWith = (upload: NonNullable<BenchOptions['fileUploads']>[string]): void => {
       const result = bench({ draft: '带图', attachments: [image], fileUploads: { [image.id]: upload }, imageLimits: limits })
       fireEvent.keyDown(result.textarea, { key: 'Enter' })
-      expect(result.sink).not.toHaveBeenCalled()
-      const text = result.view.getByRole('alert').textContent
+      // The send starts at once; it does not wait for the upload to finish.
+      expect(result.sink).toHaveBeenCalledWith('带图', [image.id], 'queue', expect.any(AbortSignal), expect.any(Function))
       cleanup()
-      return text
     }
-    expect(enterWith({ status: 'uploading', loaded: 0 })).toContain('文件还在上传，请等待上传完成后发送')
-    expect(enterWith({ status: 'error', message: 'offline' })).toContain('上传失败，点击重试')
+    enterWith({ status: 'uploading', loaded: 0 })
+    // A failed upload is reported by the send that was waiting on it, and its
+    // thumbnail keeps the same localized explanation.
+    enterWith({ status: 'error', message: 'offline' })
     const refusal = '图片宽高不能超过 2000px，请缩小后重试'
-    expect(enterWith({ status: 'error', message: 'too wide', reason: 'IMAGE_DIMENSION_TOO_LARGE' })).toContain(refusal)
-    // The attachments slot receives the same localized explanation for its thumbnail.
+    enterWith({ status: 'error', message: 'too wide', reason: 'IMAGE_DIMENSION_TOO_LARGE' })
     const owner = attachmentOwner(bench({ attachments: [image], imageLimits: limits }).slotCalls)
     expect(owner.uploadFailureText('IMAGE_DIMENSION_TOO_LARGE')).toBe(refusal)
   })

@@ -286,8 +286,38 @@ describe('ConversationController', () => {
     await b.runtime.dispose()
   })
 
-  it('serializes command files as staged receipts without reading their bytes again', async () => {
+  it('retries a dropped upload by itself so a send already waiting still goes out', async () => {
     const b = await bench()
+    const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:resumed')
+    try {
+      const session = b.runtime.sessions.binding('s1')!.session
+      const upload = vi.fn()
+        .mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'connection reset', {}) })
+        .mockResolvedValueOnce({ ok: true, value: { receiptId: 'resumed-receipt', image: IMAGE_REF } })
+      ;(session as { uploadImage?: unknown }).uploadImage = upload
+      const [draft] = b.root.createDrafts(session.sessionId, [
+        new File([Uint8Array.of(1)], 'resumed.png', { type: 'image/png' }),
+      ], UPLOAD_IMAGES)
+      // The send is taken while the bytes are still travelling, and it is the
+      // retry — not the user — that finishes the job.
+      const sending = b.root.sendSession(session, 'look', [draft!.id], 'queue')
+      await vi.waitFor(() => {
+        expect(b.root.fileUploads.getSnapshot()[draft!.id]).toEqual({ status: 'error', message: 'connection reset' })
+      }, { timeout: 4000 })
+      await vi.waitFor(() => { expect(upload).toHaveBeenCalledTimes(2) }, { timeout: 6000 })
+      await vi.waitFor(() => { expect(b.prompt).toHaveBeenCalledOnce() }, { timeout: 4000 })
+      expect(b.prompt.mock.calls[0]?.[0]).toEqual([
+        { type: 'file', receiptId: 'resumed-receipt' },
+        { type: 'text', text: 'look' },
+      ])
+      await expect(sending).resolves.toBeDefined()
+    } finally {
+      created.mockRestore()
+    }
+    await b.runtime.dispose()
+  })
+
+  it('serializes command files as staged receipts without reading their bytes again', async () => {    const b = await bench()
     const session = b.runtime.sessions.binding('s1')!.session
     ;(session as { uploadFile?: unknown }).uploadFile = vi.fn((_file: Blob | Uint8Array, name?: string) =>
       Promise.resolve({
@@ -779,7 +809,7 @@ describe('sendSession submission echo', () => {
     await b.runtime.dispose()
   })
 
-  it('sends an uploaded image draft by its receipt and holds a send while it uploads', async () => {
+  it('sends an uploaded image draft by its receipt and holds the send for its own upload', async () => {
     const b = await echoBench()
     const readAsDataURL = vi.spyOn(FileReader.prototype, 'readAsDataURL')
     try {
@@ -789,12 +819,13 @@ describe('sendSession submission echo', () => {
       const [draft] = b.root.createDrafts(session.sessionId, [
         new File([Uint8Array.of(1)], 'shot.png', { type: 'image/png' }),
       ], UPLOAD_IMAGES)
-      await expect(b.root.sendSession(session, 'look', [draft!.id], 'queue'))
-        .rejects.toThrow('one or more files have not finished uploading')
+      // The send is accepted while the bytes travel, but nothing reaches the
+      // Host until this message's own receipt exists.
+      const sending = b.root.sendSession(session, 'look', [draft!.id], 'queue')
+      expect(b.beginSubmission).not.toHaveBeenCalled()
+      await vi.waitFor(() => { expect(b.root.fileUploads.getSnapshot()[draft!.id]?.status).toBe('uploading') })
       expect(b.beginSubmission).not.toHaveBeenCalled()
       uploaded.resolve({ ok: true, value: { receiptId: 'image-receipt-1', image: IMAGE_REF } })
-      await vi.waitFor(() => { expect(b.root.fileUploads.getSnapshot()[draft!.id]?.status).toBe('ready') })
-      const sending = b.root.sendSession(session, 'look', [draft!.id], 'queue')
       const echo = await b.begun
       expect(echo.attachments[0]).toMatchObject({ type: 'image', value: { previewUrl: 'blob:echo-1', name: 'shot.png' } })
       await vi.waitFor(() => { expect(b.prompt).toHaveBeenCalledOnce() })

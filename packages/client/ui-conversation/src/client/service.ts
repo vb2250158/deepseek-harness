@@ -152,6 +152,16 @@ export class UnsupportedImageMediaTypeError extends Error {
 /** Upload concurrency while the Host sends no limit; the value the Client used before the field moved to the Host. */
 const ABSENT_UPLOAD_LIMIT = 2
 
+/**
+ * Delays before retrying an upload the transport dropped, so a message already
+ * echoed resumes by itself when the network or the Host comes back. A failure
+ * the Host explained is never retried.
+ */
+const UPLOAD_RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000, 30000, 30000, 30000, 30000, 30000] as const
+
+/** Poll interval while a failed upload waits for its next retry attempt. */
+const RETRY_POLL_MS = 250
+
 /** Scope-addressed conversation service (root singleton, provided as `conversation`). */
 export class ConversationController extends Service implements IConversation {
   /** The per-session input machine registry (SessionInputResolver face). */
@@ -166,6 +176,10 @@ export class ConversationController extends Service implements IConversation {
     readonly done: Promise<void>
   }>()
   private readonly pendingFileUploads = new Set<Promise<void>>()
+  /** Backoff timers for uploads the transport dropped; a submission waits on them. */
+  private readonly uploadRetryTimers = new Map<DraftAttachmentId, ReturnType<typeof setTimeout>>()
+  /** Attempts already spent per draft, so retries stay bounded. */
+  private readonly uploadRetryAttempts = new Map<DraftAttachmentId, number>()
   private readonly fileUploadQueue: Array<{
     readonly run: () => Promise<void>
     readonly settle: () => void
@@ -194,6 +208,9 @@ export class ConversationController extends Service implements IConversation {
     ctx.effect(() => async () => {
       const operations = [...this.fileUploadOperations.values()]
       for (const operation of operations) operation.controller.abort()
+      for (const timer of this.uploadRetryTimers.values()) clearTimeout(timer)
+      this.uploadRetryTimers.clear()
+      this.uploadRetryAttempts.clear()
       await Promise.allSettled([...this.pendingFileUploads])
       this.fileUploadOperations.clear()
       this.fileUploadQueue.length = 0
@@ -248,6 +265,11 @@ export class ConversationController extends Service implements IConversation {
     if (attachments.length !== attachmentIds.length) {
       throw new Error('conversation.sendSession: one or more draft attachments are no longer available')
     }
+    // A picked file uploads while the composer stays usable, so a send can arrive
+    // before its bytes do. Wait for exactly this message's uploads rather than
+    // refusing the send: the message is already echoed, and the prompt follows
+    // as soon as the receipts exist.
+    await this.awaitDraftUploads(attachmentIds, signal)
     const uploads = this.fileUploads.getSnapshot()
     const uploadFor = (attachment: ComposerAttachment): Extract<DraftFileUpload, { status: 'ready' }> => {
       const upload = uploads[attachment.id]
@@ -365,6 +387,69 @@ export class ConversationController extends Service implements IConversation {
   }
 
   /**
+   * Wait until every attachment this message names has left the uploading state,
+   * following the background retries of a dropped connection. Waiting ends when
+   * each draft is ready, when one failed for good, or when the signal aborts.
+   * @param ids - the submitted message's draft attachments.
+   * @param signal - cancels only this wait; uploads continue in the background.
+   * @returns after the uploads settle or the signal aborts.
+   */
+  private async awaitDraftUploads(ids: readonly DraftAttachmentId[], signal?: AbortSignal): Promise<void> {
+    const waiting = new Set(ids.filter(id => this.fileUploads.getSnapshot()[id] !== undefined))
+    while (waiting.size > 0) {
+      signal?.throwIfAborted()
+      const attempts = [...waiting].flatMap((id) => {
+        const operation = this.fileUploadOperations.get(id)
+        return operation === undefined ? [] : [operation.done]
+      })
+      if (attempts.length === 0) {
+        // Between a failure and its retry there is no operation to await.
+        if (![...waiting].some(id => this.uploadRetryTimers.has(id))) return
+        await new Promise<void>((resolve) => { setTimeout(resolve, RETRY_POLL_MS) })
+        continue
+      }
+      if (signal === undefined) await Promise.all(attempts)
+      else {
+        const interrupted = Promise.withResolvers<never>()
+        const abort = (): void => { interrupted.reject(signal.reason) }
+        signal.addEventListener('abort', abort, { once: true })
+        try {
+          await Promise.race([Promise.all(attempts), interrupted.promise])
+        } finally {
+          signal.removeEventListener('abort', abort)
+        }
+      }
+      for (const id of [...waiting]) {
+        const status = this.fileUploads.getSnapshot()[id]?.status
+        // Only a draft that is still uploading, or that failed with a retry
+        // left, keeps this wait alive; anything else is already decided.
+        const settled = status === 'error' ? !this.uploadRetryTimers.has(id) : status !== 'uploading'
+        if (settled) waiting.delete(id)
+      }
+    }
+  }
+
+  /**
+   * Schedule another attempt for an upload the transport dropped, so a message
+   * waiting on it resumes by itself once the network or the Host returns. A
+   * failure the Host explained never retries: the same bytes cannot succeed.
+   * @param sessionId - Session the draft belongs to.
+   * @param attachment - draft whose last attempt failed.
+   */
+  private scheduleUploadRetry(sessionId: SessionId, attachment: ComposerAttachment): void {
+    if (this.uploadRetryTimers.has(attachment.id)) return
+    const attempt = this.uploadRetryAttempts.get(attachment.id) ?? 0
+    if (attempt >= UPLOAD_RETRY_DELAYS_MS.length) return
+    this.uploadRetryAttempts.set(attachment.id, attempt + 1)
+    const timer = setTimeout(() => {
+      this.uploadRetryTimers.delete(attachment.id)
+      if (this.fileUploads.getSnapshot()[attachment.id]?.status !== 'error') return
+      this.beginFileUpload(sessionId, attachment)
+    }, UPLOAD_RETRY_DELAYS_MS[attempt])
+    this.uploadRetryTimers.set(attachment.id, timer)
+  }
+
+  /**
    * Stage carried file and image drafts again for a new Session.
    * @param sessionId - target Agent-scope identity after a Workspace switch.
    * @param ids - carried draft attachment ids.
@@ -403,6 +488,8 @@ export class ConversationController extends Service implements IConversation {
       })
     }
     const run = async (): Promise<void> => {
+      // One attempt; the caller decides whether a failure earns a retry.
+      let retryAfterFailure = false
       try {
         if (controller.signal.aborted
           || this.fileUploadOperations.get(attachment.id)?.controller !== controller) return
@@ -422,9 +509,11 @@ export class ConversationController extends Service implements IConversation {
           }
           const { error } = result
           // A Host refusal keeps its reason: retrying the same bytes cannot succeed.
-          draft[attachment.id] = error.code === 'session/attachment-invalid' || error.code === 'subagent/attachment-invalid'
+          const refused = error.code === 'session/attachment-invalid' || error.code === 'subagent/attachment-invalid'
+          draft[attachment.id] = refused
             ? { status: 'error', message: error.message, reason: error.details.reason }
             : { status: 'error', message: error.message }
+          if (!refused) retryAfterFailure = true
         })
       } catch (error) {
         if (this.fileUploadOperations.get(attachment.id)?.controller !== controller) return
@@ -435,9 +524,11 @@ export class ConversationController extends Service implements IConversation {
             message: error instanceof Error ? error.message : String(error),
           }
         })
+        retryAfterFailure = true
       } finally {
         if (this.fileUploadOperations.get(attachment.id)?.controller === controller) {
           this.fileUploadOperations.delete(attachment.id)
+          if (retryAfterFailure && !controller.signal.aborted) this.scheduleUploadRetry(sessionId, attachment)
         }
       }
     }
@@ -519,6 +610,10 @@ export class ConversationController extends Service implements IConversation {
     const operation = this.fileUploadOperations.get(id)
     this.fileUploadOperations.delete(id)
     operation?.controller.abort()
+    const timer = this.uploadRetryTimers.get(id)
+    if (timer !== undefined) clearTimeout(timer)
+    this.uploadRetryTimers.delete(id)
+    this.uploadRetryAttempts.delete(id)
     this.forgetUpload(id)
   }
 

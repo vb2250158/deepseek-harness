@@ -104,9 +104,10 @@ export const InputBar = memo(function InputBar({
   )
   const empty = draft.trim() === '' && attachments.length === 0
   const uploads = useFileUploads(snapshot => snapshot)
-  // Send waits for every picked file and every uploading image: uploading and
-  // failed drafts both hold the gate (a failed upload is retried or removed,
-  // never silently dropped). An image draft without an upload sends inline.
+  // A picked file uploads in the background, so Send never waits for it: the
+  // message is echoed at once and the prompt follows its receipts. This flag
+  // only reports that state on the primary button. An image draft without an
+  // upload sends inline.
   const uploadsPending = attachments.some(attachment => attachment.kind === 'file'
     ? uploads[attachment.id]?.status !== 'ready'
     : uploads[attachment.id] !== undefined && uploads[attachment.id]?.status !== 'ready')
@@ -385,8 +386,11 @@ export const InputBar = memo(function InputBar({
     && !pendingHumanInput && historyOpen && !submissionPending && !disabled && input.queue.length === 0
     && input.phase === 'plain' && retry !== undefined
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
+  // A picked file still uploading never disables Send: the message is echoed at
+  // once and service.sendSession waits for that message's own receipts, so the
+  // composer stays usable while the bytes travel.
   const primaryDisabled = primaryStops ? stopAction === undefined
-    : (!primaryRetries && empty) || disabled || machineBusy || uploadsPending
+    : (!primaryRetries && empty) || disabled || machineBusy
   const interruptible = running && steeringAvailable && sending
   const primarySubmitMode = resolveSubmitMode(busyEnter, running, 'enter', steeringAvailable)
   const plainMessageDraft = !empty && input?.phase === 'plain' && !draft.trimStart().startsWith('/')
@@ -396,7 +400,7 @@ export const InputBar = memo(function InputBar({
       ? t('input.sending')
       : primaryRetries
         ? t('input.continue')
-        : running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
+        : running && steeringAvailable && !disabled && plainMessageDraft
           ? t(primarySubmitMode === 'steer' ? 'input.send.steer' : 'input.send.queue')
           : t('input.send')
   const onPrimary = (): void => {
@@ -409,8 +413,8 @@ export const InputBar = memo(function InputBar({
       return
     }
     if (keyboard === undefined) return // absent machine: the button is disabled
-    /* v8 ignore next -- defensive: the primary button is disabled for empty, disabled, and pending-upload states. */
-    if (!empty && !disabled && !machineBusy && !uploadsPending) keyboard.submit(primarySubmitMode, 'click')
+    /* v8 ignore next -- defensive: the primary button is disabled for empty, disabled, and machine-busy states. */
+    if (!empty && !disabled && !machineBusy) keyboard.submit(primarySubmitMode, 'click')
   }
 
   // Claim ghost hint: rendered by CSS as generated content after the last
@@ -589,6 +593,7 @@ export const InputBar = memo(function InputBar({
                   aria-label={primaryLabel}
                   aria-busy={sending}
                   data-sending={sending ? '' : undefined}
+                  data-uploads-pending={uploadsPending ? '' : undefined}
                   disabled={primaryDisabled}
                   onMouseDown={keepFocus}
                   onClick={onPrimary}
