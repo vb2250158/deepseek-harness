@@ -1,9 +1,5 @@
 # AGENTS.md
 
-> 本工作区 Agent 的身份与作业规约见 [.workbuddy/PROMPT.md](.workbuddy/PROMPT.md)（大肥鱼人格、交付口径）。
-> 记忆读写只走 Rabi 接口 `node .workbuddy/tools/rabi-memory.mjs`，角色 `GrokDaFeiYu`；
-> 不要往 `.workbuddy/memory/YYYY-MM-DD.md` 手写日期日志。
-
 DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.md](docs/architecture.md) before changing `packages/`; follow [docs/AGENTS.md](docs/AGENTS.md) for documentation.
 
 ## 环境与插件维护
@@ -14,11 +10,9 @@ DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.
 
 维护交付以本机绑定的实际运行入口为准。源码 Web 环境使用官方源码入口和必要的 Host、Client、Web 编译；完整安装包及其它产品形态按明确需求处理，具体范围见上述技能。
 
-已授权的本机和跨机更新可在会话期间安装和重启。重启走 `~/.dsh/restart/restart-with-recovery.mjs`：`snapshot` 记录活跃会话，`restart` 在步边界重试，`verify` 核对存活。
+已授权的本机和跨机更新可随时安装，包括会话正在运行时。沿[候选验收与切换](.agents/skills/dsh-maintenance/references/update-delivery.md#候选验收与切换)保存原会话和待处理输入，完成实装与必要重启，再恢复服务和原会话并回读验证。
 
-**实装不排队等空闲。** 会话、历史和已排队输入由 DSH 持久化，所以运行中的实例可以随时停：先 `snapshot` 记下活跃会话与待处理输入，再停止实例完成实装，启动后回读被打断的会话即可。守卫因忙碌拒绝停机不是「以后再说」的理由——它是提醒先保存，不是禁止停止：先保存再停，不要在守卫的拒绝上空等，也不要为了等一个「全空闲窗口」把已验证的候选压上几小时。停完当场实装，不要留下「已排队、等空闲」这种半成品状态。
-
-**需要重新部署才生效的改动，由 Agent 自己部署完再交付，不等用户提起。** 改到源码不等于交付：源码 Web 的 Host 与 Client 产物、部署候选、运行中的实例各自独立，只改工作区文件时用户看到的仍是旧行为。交付前先判断这份改动要落在哪一环（`lib` 产物、Web 构建、部署候选、运行实例），缺哪一环就补哪一环——包括重新部署正式实例并重启。重启会打断生成中的回复，这是可接受代价：被打断的会话在重启后可回读继续。不要以「怕打断」为由推迟部署。
+需要运行生效的改动由当前执行者完成构建、实装和运行验收。发生故障时先恢复服务，再修复并重测。
 
 本维护 fork 只验证 [tested-environment.json](tested-environment.json) 声明的当前宿主和运行环境，不维护旧宿主、多运行时或跨平台兼容矩阵。测试范围及社区反馈处理见[测试策略](docs/testing.md)。
 
