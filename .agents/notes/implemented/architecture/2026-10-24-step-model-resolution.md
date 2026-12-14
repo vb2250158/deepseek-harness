@@ -14,7 +14,7 @@ The Agent loop awaits `agent/resolve-model` once per proposed step, before tools
 
 Routing listeners validate their target and use the existing `model/selection` event to retain an unrecorded fallback source when needed. They never select the temporary target. After asynchronous validation, they retain a later user choice instead of recording a stale source. The request header continues to record the actual dispatched route; no new durable event or replay state is introduced.
 
-The [adapter capacity decision](2026-07-20-routed-model-context-and-compaction-policy.md) remains active: prepared adapters still own effective-route capacity and optional compaction policy. This decision adds the earlier routing operation and does not replace that responsibility.
+The [Agent Loop reference](../../../../packages/core/agent-loop/README.md) remains active: prepared adapters still own effective-route capacity and optional compaction policy. This decision adds the earlier routing operation and does not replace that responsibility.
 
 ## Alternatives considered
 

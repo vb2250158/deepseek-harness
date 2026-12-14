@@ -42,6 +42,8 @@ Global model selection API over the LLM registry and the configured Agent defaul
 
 /**
  * Describe every currently routable model, sharing only concurrent reads with the same default.
+ * Provider groups are read once per catalog generation: the saved default is
+ * attached to each reply, so a switch never re-resolves a provider or model.
  * @returns provider-grouped models, the deployment default, and isolated provider failures.
  */
 @Remote catalog(): Promise<ModelCatalog>

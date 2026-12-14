@@ -10,7 +10,7 @@ Extension consumers need the official Browser's Session-tab navigation and prese
 
 ## Decision
 
-The official Browser renderer owns tab navigation and presentation. `ctx.sidebarBrowser` provides Session/tab-scoped access to its mounted controllers and optional iframe message leases, so an extension consumer can reuse that renderer instead of maintaining another browser panel. This supplements the [Sidebar Browser decision](2026-09-16-sidebar-browser.md); its navigation and persistence decisions remain active.
+The official Browser renderer owns tab navigation and presentation. `ctx.sidebarBrowser` provides Session/tab-scoped access to its mounted controllers and optional iframe message leases, so an extension consumer can reuse that renderer instead of maintaining another browser panel. This supplements the [Sidebar Browser reference](../../../../packages/client/ui-sidebar-browser/README.md); its navigation and persistence decisions remain active.
 
 ## Alternatives considered
 

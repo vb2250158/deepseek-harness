@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决定
 
-官方 Browser 渲染器拥有标签导航与页面呈现。`ctx.sidebarBrowser` 按 Session 和标签提供已挂载 Controller 及可选 iframe 消息租约，让扩展调用方复用官方界面。此记录补充[Sidebar Browser 决定](2026-09-16-sidebar-browser.zh.md)，原有导航与持久化决定继续有效。
+官方 Browser 渲染器拥有标签导航与页面呈现。`ctx.sidebarBrowser` 按 Session 和标签提供已挂载 Controller 及可选 iframe 消息租约，让扩展调用方复用官方界面。此记录补充[Sidebar Browser 参考](../../../../packages/client/ui-sidebar-browser/README.zh.md)，原有导航与持久化决定继续有效。
 
 ## 考虑过的替代方案
 

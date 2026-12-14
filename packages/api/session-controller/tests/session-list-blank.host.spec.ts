@@ -21,6 +21,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   MemorySessionDataService, createLiveSession, createUnpublishedSession, mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
+  registerTestAgent,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
@@ -57,7 +58,7 @@ async function harness(
     ctx,
     remote: await createSessionTestRemote(ctx, { listDiscoveryCacheMs, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' }),
     attach: async (session) => {
-      await ctx.agents.register({ id: session.id, session, status: 'idle', ctx } as Agent)
+      await registerTestAgent(ctx, { id: session.id, session, status: 'idle', ctx } as Agent)
     },
   }
 }
