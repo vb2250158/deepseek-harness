@@ -1,24 +1,15 @@
 /**
- * The `sessionStats` projection unit: a pure fold of step boundaries, stream
- * embedded streams, tool and compaction pairs, and assembled messages into whole-log counts
- * and wall times.
+ * The `sessionStats` projection counts each committed `step/end` once.
+ * A cancelled step can close without a message. A max-tokens message
+ * with empty content can still report usage.
  *
- * `step/end` — not `assistant/message` — is the counted step event because it
- * is the step lifecycle authority: the loop appends exactly one per entered
- * step, in a `finally`, so completed, failed, cancelled, and max-tokens steps
- * all land one. Counting assembled assistant messages instead would overcount
- * max-tokens usage-host messages (empty content, excluded from the surface)
- * and undercount cancelled steps (aborted before the message assembles).
- *
- * The wall-time folds mirror the client window fold field by field
- * (`deriveStats` in dsh-client-ui-conversation, that fold's whole-window
- * fallback role): model time is `step/start` → `assistant/message` excluding compaction, first
- * token is the first non-empty delta chunk and survives an in-step
- * `llm/retry`, decode spans first token → assembled message on steps that
- * also report output tokens, and tool time pairs `tool/call` → `tool/result`
- * by callId. Closed-turn time includes preparation, stopping and incomplete
- * steps. Other time is the complement of recorded activity intervals inside
- * closed turns; overlapping intervals contribute once to this coverage.
+ * Model time spans step/start to assistant/message, including interrupted
+ * replies, excluding compaction. The first non-empty delta survives an in-step retry. Decode time
+ * runs from that delta to the message on steps reporting output tokens.
+ * Tool time pairs tool/call and tool/result by callId.
+ * Closed-turn time includes preparation, stopping and incomplete steps.
+ * Other time excludes the union of recorded activity intervals inside
+ * each closed turn, counting overlaps once.
  *
  * @module @deepseek-ai/dsh-session-stats/projection
  */
@@ -148,8 +139,7 @@ function modelElapsed(start: number, end: number, spans: readonly { startTime: n
 }
 
 /**
- * Provider-reported completion tokens, guarded the way the window fold guards
- * node usage.
+ * Read the provider-reported completion token count.
  * @param usage - the assistant/message event's optional usage record.
  * @returns the output-token count, or null when unreported or invalid.
  */

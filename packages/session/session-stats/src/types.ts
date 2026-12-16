@@ -17,9 +17,7 @@ export {}
 /**
  * Whole-log conversation figures, independent of how much history a client
  * has paged in. Counts and wall times all fold from the complete durable log;
- * every field is 0 until its first contributing event lands. Field names
- * mirror the client window fold so an assembly without this unit can fall
- * back to it wholesale.
+ * every field is 0 until its first contributing event lands.
  */
 export interface SessionStatsProjection {
   /** Summed wall time of matched closed turns, including waits and incomplete steps; absent on older providers. */

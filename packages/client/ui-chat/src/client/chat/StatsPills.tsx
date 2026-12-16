@@ -1,97 +1,23 @@
-// Composer statistics pills, each its own 'conversation.composer.dock' list
-// entry (activity, usage) so a plugin can replace or add one pill by id.
-// Compact keeps speed and cache hit as plain readings; Detailed adds counts,
-// token totals, and click-open dialogs. Settled-node identity prevents
-// stream-delta updates from rerendering the pills.
+/** Composer activity and usage read independent whole-Session projections. */
 
-import { memo, useMemo, type ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconDatabaseOutlineRegular, IconGaugeOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { UseProjection } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { InjectFace, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
-// Type-only: merges the sessionStats key into SessionProjectionMap for useProjection.
-import type {} from '@deepseek-ai/dsh-session-stats/client'
+import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionStatsProjection } from '@deepseek-ai/dsh-session-stats/client'
 import type { TokenUsageProjection } from '@deepseek-ai/dsh-token-meter/client'
 import type { ChatViewSlotProps, PerformanceUsageInjected } from '../contract/slots.ts'
-import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { formatTokensPerSecond } from './message-chrome.ts'
-import { assistantStepReading } from '../contract/turn-metrics.ts'
 import { formatCacheHitPercent, formatExactTokens, formatTokens } from './token-format.ts'
 import { useStatDialog } from './stat-dialog.ts'
 import css from './StatsPills.module.css'
 import dialogCss from './stat-dialog.module.css'
 
-interface WindowStats {
-  /** Whole-log closed-turn time; unavailable in the paged-node fallback. */
-  turnMs?: number
-  /** Whole-log time outside recorded activity intervals; unavailable in the fallback. */
-  otherMs?: number
-  turns: number
-  steps: number
-  /** Summed request wall time (step/start → assistant/message); 0 when no node carries timing. */
-  llmMs: number
-  /** Summed tool wall time (tool/call → tool/result); 0 when no pair is in-window. */
-  toolMs: number
-  /** Whole-log compaction time; unavailable in the paged-node fallback. */
-  compactionMs?: number
-  /** Summed first-token latency over `ttftSteps`; 0 when no step records it. */
-  ttftMs: number
-  /** Steps carrying a recorded TTFT. */
-  ttftSteps: number
-  /** Summed decode wall time over steps that also report output tokens. */
-  decodeMs: number
-  /** Summed output tokens over the same decode-timed steps. */
-  decodeTokens: number
-}
-
-/**
- * Fold assistant and tool-result nodes into window-scoped display totals —
- * the FALLBACK for assemblies without the `sessionStats` projection.
- *
- * Every displayed figure rides that durable whole-log projection (and token
- * accounting rides `tokenUsage`) because the window is paged and compaction
- * rewrites it; this fold answers "what is on screen" only when no projection
- * value is served. Its field names deliberately mirror the projection's so
- * the two swap wholesale.
- * @param nodes - snapshot nodes.
- * @returns fallback counts and summed wall times.
- */
-export function deriveStats(nodes: ChatSnapshot['legacy']['nodes']): WindowStats {
-  const turns = new Set<number>()
-  let steps = 0
-  let llmMs = 0
-  let toolMs = 0
-  let ttftMs = 0
-  let ttftSteps = 0
-  let decodeMs = 0
-  let decodeTokens = 0
-  for (const node of nodes) {
-    if (node.kind === 'tool-result') {
-      if (node.callTime !== null) toolMs += Math.max(0, node.time - node.callTime)
-      continue
-    }
-    if (node.kind !== 'assistant') continue
-    turns.add(node.turn)
-    steps += 1
-    if (node.timing !== undefined && node.timing.stepStartTime !== null) {
-      llmMs += Math.max(0, node.timing.completedTime - node.timing.stepStartTime)
-    }
-    const reading = assistantStepReading(node)
-    if (reading.ttftMs !== null) {
-      ttftMs += reading.ttftMs
-      ttftSteps += 1
-    }
-    if (reading.decodeMs !== null && reading.outputTokens !== null) {
-      decodeMs += reading.decodeMs
-      decodeTokens += reading.outputTokens
-    }
-  }
-  return { turns: turns.size, steps, llmMs, toolMs, ttftMs, ttftSteps, decodeMs, decodeTokens }
-}
-
 /**
  * Compact duration: 45.2s under a minute, 2m42s from there on.
  * @param ms - duration in milliseconds.
+ * @param t - Composer translations for the active locale.
  * @returns display string.
  */
 export function formatDuration(ms: number, t: ChatViewSlotProps['t']): string {
@@ -127,9 +53,8 @@ export function billedInputTokens(usage: TokenUsageProjection): number {
 
 type Translate = ChatViewSlotProps['t']
 
-/** Props shared by every composer stats pill: the conversation-snapshot selector plus the projection read seat. */
+/** Hooks and locale shared by composer statistics. */
 export interface StatPillProps extends InjectFace<PerformanceUsageInjected> {
-  useChat: SnapshotSelectorHook<ChatSnapshot>
   useProjection: UseProjection
   /** The owning dock's locale seat. */
   t: Translate
@@ -165,17 +90,7 @@ function reading(first: string, second: string | null): Pick<PillContent, 'label
   }
 }
 
-// Every figure rides the durable sessionStats projection, so paging and
-// compaction cannot change any of them; an assembly without the unit falls
-// back to the window-scoped fold wholesale (same field names), paid only
-// while no projection value is served.
-function useSessionStats(useChat: StatPillProps['useChat'], useProjection: UseProjection): WindowStats {
-  const settledNodes = useChat(s => s.legacy.nodes)
-  const projected = useProjection('sessionStats')
-  return useMemo(() => projected ?? deriveStats(settledNodes), [projected, settledNodes])
-}
-
-function decodeSpeed(stats: WindowStats, t: Translate): string {
+function decodeSpeed(stats: SessionStatsProjection, t: Translate): string {
   return t('message.tokensPerSecond', {
     tps: formatTokensPerSecond(stats.decodeTokens / (stats.decodeMs / 1_000)),
   })
@@ -254,28 +169,33 @@ function DialogPill({ stat, icon, label, text, title, titleValue, children }: Pi
  * Turn and step counts with whole-session speed, opening the time and speed
  * dialog; Compact keeps only the speed reading.
  */
-export const ActivityPill = memo(function ActivityPill({ useChat, useProjection, usePerformanceUsage, t }: StatPillProps) {
+export const ActivityPill = memo(function ActivityPill({ useProjection, usePerformanceUsage, t }: StatPillProps) {
   const mode = usePerformanceUsage(value => value)
-  const stats = useSessionStats(useChat, useProjection)
+  const stats = useProjection('sessionStats')
+  if (stats === undefined) return null
+  const { turnMs, compactionMs } = stats
+  const hasTurnTime = turnMs !== undefined && turnMs > 0
+  const hasCompactionTime = compactionMs !== undefined && compactionMs > 0
+  if (stats.steps === 0 && !hasTurnTime && !hasCompactionTime) return null
   const speed = stats.decodeMs > 0 ? decodeSpeed(stats, t) : null
   const icon = <IconGaugeOutlineRegular />
-  if (mode === 'compact') return speed === null ? null : <PlainPill stat="activity" icon={icon} {...reading(speed, null)} />
-  if (stats.steps === 0 && !(stats.compactionMs !== undefined && stats.compactionMs > 0)
-    && !(stats.turnMs !== undefined && stats.turnMs > 0)) return null
+  if (mode === 'compact') {
+    if (speed === null) return null
+    return <PlainPill stat="activity" icon={icon} {...reading(speed, null)} />
+  }
   const counts = t('stats.counts', { turns: stats.turns, steps: stats.steps })
   const content: PillContent = { stat: 'activity', icon, ...reading(counts, speed) }
-  // A window without one timed figure has no dialog rows to show, so the pill
-  // stays a plain reading instead of a button opening an empty dialog.
-  if (stats.llmMs <= 0 && stats.toolMs <= 0 && !(stats.compactionMs !== undefined && stats.compactionMs > 0)
-    && !(stats.turnMs !== undefined && stats.turnMs > 0) && stats.ttftSteps <= 0 && speed === null) return <PlainPill {...content} />
+  if (!hasTurnTime && !hasCompactionTime && stats.llmMs <= 0 && stats.toolMs <= 0 && stats.ttftSteps <= 0 && speed === null) {
+    return <PlainPill {...content} />
+  }
   return (
     // The counts head the dialog, so a cut-off reading stays complete once the dialog opens.
     <DialogPill {...content} title={t('stats.dialog.title')} titleValue={counts}>
       <dl className={dialogCss.details} data-session-stats-details>
-        {stats.turnMs !== undefined && stats.turnMs > 0 && (
+        {hasTurnTime && (
           <>
             <dt>{t('stats.dialog.turnTime')}</dt>
-            <dd>{formatDuration(stats.turnMs, t)}</dd>
+            <dd>{formatDuration(turnMs, t)}</dd>
           </>
         )}
         {stats.llmMs > 0 && (
@@ -290,13 +210,13 @@ export const ActivityPill = memo(function ActivityPill({ useChat, useProjection,
             <dd>{formatDuration(stats.toolMs, t)}</dd>
           </>
         )}
-        {stats.compactionMs !== undefined && stats.compactionMs > 0 && (
+        {hasCompactionTime && (
           <>
             <dt>{t('stats.dialog.compactionTime')}</dt>
-            <dd>{formatDuration(stats.compactionMs, t)}</dd>
+            <dd>{formatDuration(compactionMs, t)}</dd>
           </>
         )}
-        {stats.otherMs !== undefined && stats.turnMs !== undefined && stats.turnMs > 0 && (
+        {hasTurnTime && stats.otherMs !== undefined && (
           <>
             <dt>{t('stats.dialog.otherTime')}</dt>
             <dd>{formatDuration(stats.otherMs, t)}</dd>
@@ -315,7 +235,7 @@ export const ActivityPill = memo(function ActivityPill({ useChat, useProjection,
           </>
         )}
       </dl>
-      {stats.turnMs !== undefined && stats.turnMs > 0 && (
+      {hasTurnTime && (
         <p className={dialogCss.timingNote}>{t('stats.dialog.timeScope')}</p>
       )}
     </DialogPill>

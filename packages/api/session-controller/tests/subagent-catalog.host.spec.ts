@@ -161,7 +161,7 @@ describe('SessionController subagent catalog', () => {
       mode: 'one-shot',
       label: 'live worker',
     }] } })
-    expect(snapshot).toHaveBeenCalledWith(parent)
+    expect(snapshot).toHaveBeenCalledWith(parent, undefined)
     expect(cached).not.toHaveBeenCalled()
   })
 
@@ -253,7 +253,7 @@ describe('SessionController subagent catalog', () => {
       code: 'gateway/internal',
       cause: failure,
     })
-    expect(snapshot).toHaveBeenCalledWith(parent)
+    expect(snapshot).toHaveBeenCalledWith(parent, undefined)
     expect(stat).not.toHaveBeenCalled()
   })
 })
