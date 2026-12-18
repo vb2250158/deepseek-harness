@@ -29,7 +29,7 @@ import {
   launchWebScaffold, parseSeedFixture, realizeSeedFixture, recordFixture, renderSeedFixture, seedSession, watchConsole,
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { expandOwningTurnProcess, newEnglishPage, pinBrowserClock, pinHostClock, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
+import { expandOwningTurnProcess, isOlderSessionEventsRequest, newEnglishPage, pinBrowserClock, pinHostClock, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -372,7 +372,7 @@ describe('web e2e: seeded history renders through cold resume', () => {
     if (chatBounds === null) throw new Error('Expected conversation viewport')
     await page.mouse.move(chatBounds.x + 24, chatBounds.y + chatBounds.height / 2)
     const [paging] = await Promise.all([
-      page.waitForRequest('**/api/session/page'),
+      page.waitForRequest(isOlderSessionEventsRequest),
       page.mouse.wheel(0, -600),
     ])
     expect(paging.postDataJSON()).toMatchObject({
