@@ -75,8 +75,9 @@ function request(url: string, method = 'GET'): IncomingMessage {
   return { url, method, headers: { host: 'localhost:3080' }, socket: { destroyed: false } } as IncomingMessage
 }
 
-it('keeps login URL construction internal and registers only the standard plugin exports', async () => {
-  expect(Object.keys(Token).sort()).toEqual(['Config', 'apply', 'inject', 'name'])
+it('keeps login URL construction internal and exports the browser session cookie helper', async () => {
+  expect(Object.keys(Token).sort()).toEqual(['Config', 'apply', 'createBrowserSessionCookie', 'inject', 'name'])
+  expect(Token.createBrowserSessionCookie).toBeTypeOf('function')
   const { providers, createPeer, auth } = await mounted()
   const url = new URL(auth.authenticatedUrl('http://localhost:3080/mount/?other=1'))
   expect(url.pathname).toBe('/mount/')
