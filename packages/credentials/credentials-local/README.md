@@ -135,7 +135,7 @@ This section explains the design decisions behind the provider and points at the
 
 - **One honest precedence.** The managed store wins for every provider; launch environment, project `.env`, and harness-home `.env` are deterministic fallbacks in that order.
 - **The document holds only credentials.** A foreign top-level key is tolerated but resolves nothing. A versioned document with `refs` and `records` sections rather than a dotenv file: a store the harness owns and never materializes into the environment cannot also serve as the user's environment layer, which would shadow non-secret entries behind its precedence.
-- **Writes patch, reloads replace.** Line edits preserve comments and untouched entries under the cross-process writer lock; reloads swap the parsed snapshot wholesale so a deleted entry never lingers in memory.
+- **Writes patch, reloads replace.** The provider checks for duplicate keys on startup and whenever the file changes externally. Under the cross-process writer lock it rereads the file and reuses that check for identical text, preserving comments and untouched entries when it edits a large grant. Reloads replace the parsed snapshot so a deleted entry never lingers in memory.
 - **Fail loud where trust is at stake.** Boot and reload reject a document that is unreadable, invalid, or readable beyond its owner; a live reload that fails keeps the last good snapshot and warns rather than taking the process down.
 
 ### Source map

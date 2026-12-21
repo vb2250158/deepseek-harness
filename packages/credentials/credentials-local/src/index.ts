@@ -11,7 +11,7 @@ import z from '@deepseek-ai/schemastery'
 import { watch as chokidarWatch } from 'chokidar'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml'
+import { Document, isMap, isScalar, parseDocument, visit, type YAMLError } from 'yaml'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { canonicalizeWatchPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
@@ -161,12 +161,37 @@ export interface CredentialsDocument {
  * @returns the parsed references, records, and ignored top-level keys.
  */
 export function parseCredentialsDocument(text: string, filename: string): CredentialsDocument {
+  return readCredentials(parseStoredYaml(text), filename)
+}
+
+function parseStoredYaml(text: string): Document.Parsed {
+  // The YAML parser compares each key to every preceding key. Index ordinary
+  // string keys once per mapping, including mappings nested in grant arrays.
+  // Delegate other key semantics and all diagnostics to the strict parser.
+  const document = parseDocument(text, { prettyErrors: true, uniqueKeys: false })
+  let needsParserCheck = document.errors.length > 0
+  if (!needsParserCheck) {
+    visit(document, { Map(_key, node) {
+      const keys = new Set<string>()
+      for (const pair of node.items) {
+        if (!isScalar(pair.key) || typeof pair.key.value !== 'string' || keys.has(pair.key.value)) {
+          needsParserCheck = true
+          return visit.BREAK
+        }
+        keys.add(pair.key.value)
+      }
+    } })
+  }
+  if (needsParserCheck) return parseDocument(text, { prettyErrors: true, uniqueKeys: true })
+  return document
+}
+
+function readCredentials(document: Document.Parsed, filename: string): CredentialsDocument {
   // `prettyErrors` is on only for `linePos`; `error.message` is never used,
   // because the parser quotes the offending source line and in this document
   // that line is a secret. Only the code and position leave this function, and
   // the same rule governs every other diagnostic here — a key name is safe to
   // print, a value is not.
-  const document = parseDocument(text, { prettyErrors: true, uniqueKeys: true })
   if (document.errors.length > 0) {
     throw new Error(`credentials-local: invalid document at ${filename}: ${
       document.errors.map(describeYamlError).join('; ')}`)
@@ -214,7 +239,10 @@ export function parseCredentialsDocument(text: string, filename: string): Creden
  * @returns the migrated text, or `undefined` when the text is not the recognized flat layout.
  */
 export function renderFlatLayoutMigration(text: string): string | undefined {
-  const document = parseDocument(text, { prettyErrors: true, uniqueKeys: true })
+  return migrateFlatLayout(text, parseStoredYaml(text))
+}
+
+function migrateFlatLayout(text: string, document: Document.Parsed): string | undefined {
   if (document.errors.length > 0) return undefined
   const flat = document.contents
   if (!isMap(flat) || flat.items.length === 0) return undefined
@@ -397,10 +425,11 @@ function assertJsonValue(where: string, value: unknown, seen: Set<object>): void
  * @returns the tree to edit, carrying this build's version stamp.
  */
 function mutableDocument(text: string | undefined): Document {
-  // `text` only ever caches content that parsed successfully, so this re-parse
-  // for the mutable comment-preserving tree cannot fail. `intAsBigInt` keeps an
-  // integer beyond 2^53 in a foreign top-level entry exact when re-serialized.
-  const document = text === undefined ? new Document({}) : parseDocument(text, { intAsBigInt: true })
+  // The writer lock covers reconciliation. Only a strictly validated snapshot
+  // or our own committed serialization reaches this edit. Checking each key
+  // against all preceding keys again makes large grant updates quadratic.
+  // Preserve integers beyond 2^53 in untouched entries.
+  const document = text === undefined ? new Document({}) : parseDocument(text, { intAsBigInt: true, uniqueKeys: false })
   // Stamped on every edit so a document this provider creates is readable by
   // the same parser that admitted the one it edits; an existing stamp is
   // rewritten to the identical value.
@@ -777,8 +806,14 @@ export class LocalCredentialProvider extends CredentialProvider {
       if (!isENOENT(error)) throw error
       return
     }
-    if (renderFlatLayoutMigration(text) !== undefined) text = await this.migrateFlatDocument()
-    const document = parseCredentialsDocument(text, this.spec.filename)
+    const parsed = parseStoredYaml(text)
+    let document: CredentialsDocument
+    if (migrateFlatLayout(text, parsed) === undefined) {
+      document = readCredentials(parsed, this.spec.filename)
+    } else {
+      text = await this.migrateFlatDocument()
+      document = parseCredentialsDocument(text, this.spec.filename)
+    }
     this.warnIgnoredKeys(document)
     this.values = document.refs
     this.records = document.records

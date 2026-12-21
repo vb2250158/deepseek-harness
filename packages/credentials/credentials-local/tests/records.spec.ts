@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { credentialKey, credentialKeyScope, credentialRef, parseCredentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialKey, CredentialRecord } from '@deepseek-ai/dsh-credentials'
-import { LocalCredentialProvider } from '../src/index.ts'
+import { LocalCredentialProvider, parseCredentialsDocument } from '../src/index.ts'
 
 /** Credential documents are seeded owner-only, exactly as the provider creates them. */
 function writeCredentials(file: string, text: string): Promise<void> {
@@ -19,6 +19,24 @@ function writeCredentials(file: string, text: string): Promise<void> {
 const CODEX = credentialKey('llm-pi-ai', 'openai-codex')
 const BEDROCK = credentialKey('llm-pi-ai', 'amazon-bedrock')
 const OTHER_OWNER = credentialKey('llm-kimi', 'openai-codex')
+
+describe('credential mapping keys', () => {
+  it.each([
+    'devices: [{a: first, "\\x61": second}]',
+    'devices: [{1: first, 0x1: second}]',
+    'devices: [{false: first, FALSE: second}]',
+    'devices: [{inner: {name: first, "name": second}}]',
+  ])('rejects equivalent keys in a nested mapping %s', (text) => {
+    const read = () => parseCredentialsDocument('version: 1\n' + text, 'test.yaml')
+    expect(read).toThrow(/DUPLICATE_KEY/)
+    expect(read).not.toThrow(/first|second/)
+  })
+
+  it('keeps independent mappings separate when they use the same keys', () => {
+    const text = 'version: 1\nrefs: {TOKEN: ok}\ndevices: [{name: first}, {name: second}]'
+    expect(parseCredentialsDocument(text, 'test.yaml').refs.get(credentialRef('TOKEN'))).toBe('ok')
+  })
+})
 
 const cleanups: Array<() => Promise<void>> = []
 
@@ -76,6 +94,33 @@ describe('credential keys', () => {
 })
 
 describe('record storage', () => {
+  it('preserves a large grant across edits and rejects an external duplicate before the next mutation', async () => {
+    const path = join(await tempDir(), '.credentials.yaml')
+    const directory = Object.fromEntries(Array.from({ length: 512 }, (_, i) => [
+      'device-' + String(i), { expiresAt: 1800000000000 + i, revoked: i % 3 === 0 },
+    ]))
+    const grant = { kind: 'grant', payload: { directory } } as const
+    const ctx = await boot({ path, watch: false })
+    await put(ctx, CODEX, grant)
+    await ctx.credentials.set(credentialRef('LOCAL_NAME'), 'first')
+    await put(ctx, BEDROCK, { kind: 'api-key' })
+    const valid = await readFile(path, 'utf8')
+    const invalid = valid.replace('device-511:', 'device-510:')
+    expect(invalid).not.toBe(valid)
+    await writeCredentials(path, invalid)
+    const mutate = () => {
+      throw new Error('mutation ran before duplicate detection')
+    }
+    await expect(ctx.credentials.modifyRecord(CODEX, mutate)).rejects.toThrow(/DUPLICATE_KEY/)
+    expect(await readFile(path, 'utf8')).toBe(invalid)
+    expect(await ctx.credentials.readRecord(CODEX)).toEqual(grant)
+    await writeCredentials(path, valid)
+    await ctx.credentials.deleteRecord(BEDROCK)
+    const restored = await boot({ path, watch: false })
+    expect(await restored.credentials.readRecord(CODEX)).toEqual(grant)
+    expect(await restored.credentials.readRecord(BEDROCK)).toBeUndefined()
+  })
+
   it('returns a grant payload exactly as its owner wrote it', async () => {
     const dir = await tempDir()
     const ctx = await boot({ path: join(dir, '.credentials.yaml'), watch: false })

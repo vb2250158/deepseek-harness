@@ -518,6 +518,9 @@ describe('real hot reload', () => {
     // Wholesale replacement: an entry deleted on disk never lingers in memory.
     await writeCredentials(path, 'version: 1\nrefs:\n  DSH_CRED_TEST: live\n')
     await vi.waitFor(async () => {
+      // An editor can truncate the file before writing its replacement. Wait
+      // for both the surviving value and the deletion before counting echoes.
+      expect(await ctx.credentials.resolve(KEY)).toEqual({ value: 'live', source: 'file' })
       expect(await ctx.credentials.resolve(OTHER)).toBeUndefined()
     })
 

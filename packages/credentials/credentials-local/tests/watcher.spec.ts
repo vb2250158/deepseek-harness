@@ -221,10 +221,14 @@ describe('watcher pipeline', () => {
     // this document holds nothing but credentials. A live reload must warn
     // and keep serving the last good snapshot rather than take the process
     // down or silently drop the entry it could not validate.
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    cleanups.push(async () => { warn.mockRestore() })
     await writeCredentials(path, 'version: 1\nrefs:\n  BAD-KEY: 2\n  DSH_CRED_PIPE: b\n')
     const [instance] = await fakeInstances()
     instance!.watcher.emit('all', 'change', path)
-    await new Promise(resolve => setTimeout(resolve, 50))
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('reload failed'), path)
+    })
     expect(await ctx.credentials.resolve(KEY)).toEqual({ value: 'a', source: 'file' })
     expect(seen).toEqual([])
 
