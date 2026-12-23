@@ -74,7 +74,11 @@ it('retains the captured route through a retry after the routing rule changes', 
       return effective
     })
     ctx.on('agent/resolve-model', resolve)
-    ctx.on('agent/request-error', async () => ({ kind: 'retry' as const }))
+    ctx.on('agent/request-finish', async ({ reason }, next) => {
+      if (reason.kind !== 'error') return next()
+      expect(reason.failure.code).toBe('RETRY')
+      return { kind: 'retry' }
+    })
     const agent = await ctx.agentLoop.create(SessionId('step-model-route-retry'), { provider: 'source', model: 'original' })
     await prompt(agent, 'go')
     expect(adapter.requests).toHaveLength(2)

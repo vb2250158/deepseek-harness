@@ -17,7 +17,7 @@ export { createBrowserSessionCookie } from './browser-auth.ts'
 /** Stable plugin name. */
 export const name = 'host-authentication-token'
 /** Services owning request admission and the persistent signing key. */
-export const inject = ['connection', 'connection.authentication', 'credentials']
+export const inject = ['connection', 'connection:authentication', 'credentials']
 
 /** Default browser and API cookie lifetime. */
 export interface Config {

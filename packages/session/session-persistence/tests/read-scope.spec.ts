@@ -23,6 +23,8 @@ function fixture() {
     create = vi.fn()
     open = vi.fn(async () => handle)
     flush = vi.fn()
+    capabilities = vi.fn<SessionPersistence['capabilities']>(() => ({ delete: false }))
+    reserveDeletion = vi.fn<SessionPersistence['reserveDeletion']>()
     stat = vi.fn(async () => snapshot)
     list = vi.fn(async (_options?: SessionPersistenceListOptions) => [snapshot])
   }

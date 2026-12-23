@@ -241,8 +241,8 @@ const settled = (): Promise<void> => new Promise((resolve) => { setTimeout(resol
 describe('ui-workspace apply', () => {
   it('declares the services it drives', () => {
     expect(inject).toEqual(['contextMenus',
-      'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.directoryPicker', 'remote.session', 'layout', 'shortcuts', 'remoteAccess',
-      'uiSession', 'uiSession.sessionStatus',
+      'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote:directoryPicker', 'remote:session', 'layout', 'shortcuts', 'remoteAccess',
+      'uiSession', 'uiSession:sessionStatus',
     ])
   })
 

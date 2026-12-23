@@ -12,6 +12,8 @@ class SnapshotPersistence extends SessionPersistence {
   readonly create = vi.fn<(_header: SessionPersistenceSnapshot['header'], _options?: SessionPersistenceCreateOptions) => Promise<SessionHandle>>()
   readonly open = vi.fn<(_id: SessionId, _access: SessionAccess, _options?: SessionPersistenceOpenOptions) => Promise<SessionHandle>>()
   readonly flush = vi.fn<() => Promise<void>>()
+  readonly capabilities = vi.fn<SessionPersistence['capabilities']>(() => ({ delete: false }))
+  readonly reserveDeletion = vi.fn<SessionPersistence['reserveDeletion']>()
   readonly stat = vi.fn<(_id: SessionId, _options?: SessionPersistenceStatOptions) => Promise<SessionPersistenceSnapshot | undefined>>()
   readonly list = vi.fn<(_options?: SessionPersistenceListOptions) => Promise<readonly SessionPersistenceSnapshot[]>>()
 }

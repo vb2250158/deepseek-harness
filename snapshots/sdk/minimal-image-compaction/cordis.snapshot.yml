@@ -16,8 +16,18 @@
 
 - id: compaction-basic
   config:
-    # The complete initial request stays below 3420 tokens; the image result crosses it.
-    thresholdRatio: 0.00342
+    # Keep the initial request (3267 tokens) below the image result (3415 tokens).
+    thresholdRatio: 0.00338
     headroomTokens: 256
-    retainTokens: 64
+    quoteTokens: 64
     maxTokens: 256
+
+# The recorded Bash schema sets the request size on both sides of the image threshold.
+- id: terminal-bash
+  disabled: false
+- id: terminal-pwsh
+  disabled: true
+- id: persistent-bash
+  disabled: false
+- id: persistent-pwsh
+  disabled: true

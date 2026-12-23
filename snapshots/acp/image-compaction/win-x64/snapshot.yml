@@ -6,6 +6,7 @@ recording: authored
 header:
   class: image-compaction-windows
   pin: true
+  promptChanges: 1
 permission: danger-full-access
 input:
   attachments:

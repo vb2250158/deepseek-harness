@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "checkedOn": "2026-12-19",
+  "checkedOn": "2026-12-23",
   "host": {
-    "version": "0.3.0-rc.4",
+    "version": "0.4.0-alpha.1",
     "repository": "https://github.com/vb2250158/deepseek-harness",
     "source": "Fixed official-source Web export",
     "revisionEvidence": "host.version and candidateVerification describe the current source test target; productionAtLastVerification records the separately verified installation",
@@ -32,7 +32,7 @@
     "note": "This single CI image is separate from the local Windows reference build; it is not an OS compatibility matrix."
   },
   "candidateVerification": {
-    "hostVersion": "0.3.0-rc.4",
+    "hostVersion": "0.4.0-alpha.1",
     "sourceRevisionEvidence": "The Windows source Web workflow summary reports the tested commit on maintained master. Its Git history records the integrated upstream commits.",
     "sourceWeb": "The Windows source Web workflow builds and exercises the default Web profile of the maintained checkout.",
     "coverage": [
@@ -42,7 +42,7 @@
     "productionInstalled": false,
     "selectedPluginCombinationVerified": false,
     "guiVerified": false,
-    "note": "The RC 4 source target still needs installation and runtime verification with the production plugin combination."
+    "note": "The Windows source gate checks this revision. Installed plugins and the current service are verified separately on each computer."
   },
   "productionAtLastVerification": {
     "hostVersion": "0.2.2-rc.1",

@@ -119,9 +119,9 @@ export class DesktopSharedWebBackend {
   /**
    * Desktop updates do not lock or interrupt the independently managed Web backend.
    * @param _action - Desktop's local update stage.
-   * @returns false because this carrier owns no backend tasks.
+   * @returns null because this carrier owns no backend tasks.
    */
-  updateTasks(_action: 'inspect' | 'lock' | 'unlock'): Promise<boolean> { return Promise.resolve(false) }
+  updateTasks(_action: 'inspect' | 'lock' | 'unlock'): Promise<null> { return Promise.resolve(null) }
 
   /** @returns No owned tasks; closing this carrier cannot interrupt shared work. */
   inspectQuit(): Promise<{ activeTasks: boolean; scheduledTasks: boolean }> {

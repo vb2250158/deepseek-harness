@@ -177,6 +177,13 @@ export interface Scenario {
    */
   workspaceParent?: string
   /**
+   * Length, in characters, of the generated cwd's JSON-quoted text. Set it
+   * when a recorded value, such as a compaction's token estimate, depends on
+   * the size of text that embeds the cwd; the default cwd length follows the
+   * host's temp directory.
+   */
+  cwdTextLength?: number
+  /**
    * Optional final workspace preparation after the committed fixture is
    * copied. Reserve this for paths that Git cannot represent portably; normal
    * scenario files belong under the scenario's `workspace/` directory.
@@ -1350,6 +1357,7 @@ export function defineAcpSnapshotSuite(options: SnapshotSuiteOptions): void {
           ...existsSync(workspaceDir) ? { workspaceDir } : {},
           ...scenario.prepareWorkspace !== undefined ? { prepareWorkspace: scenario.prepareWorkspace } : {},
           ...scenario.workspaceParent !== undefined ? { workspaceParent: scenario.workspaceParent } : {},
+          ...scenario.cwdTextLength !== undefined ? { cwdTextLength: scenario.cwdTextLength } : {},
           // A scenario passes its live profile patch; the launcher derives
           // the sibling `*cordis.snapshot.yml` for replay.
           ...scenario.configPath !== undefined ? { configPath: scenario.configPath } : {},
@@ -1653,9 +1661,9 @@ export function defineAcpSnapshotSuite(options: SnapshotSuiteOptions): void {
         ).toBe(pinsNativeWindowsStdout === true)
         expect(existsSync(join(dir, 'replay.override.json')), `${name}/replay.override.json presence must match \`overridden\``)
           .toBe(overridden === true)
-        expect(existsSync(join(dir, SYSTEM_PROMPT_SNAPSHOT)), `${name}/${SYSTEM_PROMPT_SNAPSHOT} presence must match snapshot-source ownership`)
+        expect(existsSync(systemPromptFile(name)), `${name}/${SYSTEM_PROMPT_SNAPSHOT} presence must match snapshot-source ownership`)
           .toBe(promptOwners.has(name))
-        expect(existsSync(join(dir, TOOL_SCHEMAS_SNAPSHOT)), `${name}/${TOOL_SCHEMAS_SNAPSHOT} presence must match snapshot-source ownership`)
+        expect(existsSync(toolSchemasFile(name)), `${name}/${TOOL_SCHEMAS_SNAPSHOT} presence must match snapshot-source ownership`)
           .toBe(schemaOwners.has(name))
         await expect(sessionFixtures(dir), `${name}: session fixture inventory`).resolves.toBeDefined()
       }

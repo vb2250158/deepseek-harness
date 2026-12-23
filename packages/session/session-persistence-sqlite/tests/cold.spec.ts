@@ -1071,11 +1071,7 @@ it('covers SqliteSessionPersistence default 30-day archiving, warning logs, and 
   expect(compacted.checkpointPending).toBe(false)
 })
 
-it('covers compaction busy rollbacks and vacuum worker validation branches', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-cold-vacuum-'))
-  onTestFinished(() => rm(root, { recursive: true, force: true }))
-
-  // Failed compaction with concurrent queued write and store.close() covers waitForCompaction & close .catch handlers!
+it('resumes a queued write and closes the store after busy compaction rollbacks', async () => {
   const fBusy = await fixture()
   const busyWriter = await fBusy.seed.open(id, 'write')
   fBusy.inspect.exec('BEGIN IMMEDIATE')
@@ -1093,8 +1089,12 @@ it('covers compaction busy rollbacks and vacuum worker validation branches', asy
   const closingBusy = fBusy.seed.close()
   await expect(failingDuringClose).rejects.toMatchObject({ code: 'SESSION_STORAGE_LOCKED' })
   await closingBusy
+})
 
-  // Direct unit coverage of databaseStorageBytes, runCompaction, and vacuumStorage worker failure branches.
+it('checks database identity and reports checkpoint and vacuum worker failures', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-cold-vacuum-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+
   const sql = new SqlFiles()
   const standalonePath = join(root, 'standalone.sqlite')
   const standalone = new DatabaseSync(standalonePath)

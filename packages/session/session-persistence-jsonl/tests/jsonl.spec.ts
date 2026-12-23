@@ -10,7 +10,10 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { scheduler } from 'node:timers/promises'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
-import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
+import {
+  SessionPersistenceNotFoundError, SessionPersistenceReadScopeChangedError,
+  type SessionPersistence,
+} from '@deepseek-ai/dsh-session-persistence'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import {
   assertNoRetiredHeaderFields, encodeSegment, eventLines, generationLogFilename, generationLogPath,
@@ -23,6 +26,7 @@ import {
 import { runLiveWritePathContract } from '../../session-persistence/tests/live-write-contract.ts'
 import { LIVE_WRITE_BATCH_MAX_DELAY_MS, type JsonlSessionHandle, type JsonlHandleStorage } from '../src/storage.ts'
 import { JsonlGenerationSourceChangedError } from '../src/generation.ts'
+import { DURABLE_MKDIR_STAGING_PREFIX } from '../src/win32.ts'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 
@@ -45,8 +49,8 @@ const readdirFailure = vi.hoisted(() => ({
 
 /**
  * While active, `readdir` and `stat` wait `delayMs`, track overlapping calls,
- * and fail with any error registered for their path. Only `readdir` records
- * its path in `directoryReads`.
+ * and fail with any error registered for their path. `paths` records both
+ * operations, while `directoryReads` records only `readdir` calls.
  */
 const listingProbe = vi.hoisted(() => ({
   active: false,
@@ -54,8 +58,10 @@ const listingProbe = vi.hoisted(() => ({
   inFlight: 0,
   maxInFlight: 0,
   pause: undefined as ((path: string) => Promise<void>) | undefined,
+  paths: [] as string[],
   directoryReads: [] as string[],
   failures: new Map<string, Error>(),
+  beforeRead: undefined as ((path: string) => Promise<void> | void) | undefined,
 }))
 
 const readTally = vi.hoisted(() => ({
@@ -82,6 +88,7 @@ const pausedRead = vi.hoisted(() => ({
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   const probeListingRead = async <T>(path: string, read: () => Promise<T>): Promise<T> => {
+    listingProbe.paths.push(path)
     listingProbe.inFlight += 1
     listingProbe.maxInFlight = Math.max(listingProbe.maxInFlight, listingProbe.inFlight)
     try {
@@ -89,6 +96,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         await new Promise(resolvePromise => setTimeout(resolvePromise, listingProbe.delayMs))
       }
       await listingProbe.pause?.(path)
+      await listingProbe.beforeRead?.(path)
       const failure = listingProbe.failures.get(path)
       if (failure !== undefined) throw failure
       return await read()
@@ -1597,7 +1605,18 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     invalid.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     await expect(store.clearHistory!(header.id, () => invalid)).rejects.toThrow('turn/end does not match the open turn')
     expect((await store.stat(header.id))?.revision).toBe(previous?.revision)
-    await store.clearHistory!(header.id, build)
+    await store.listMetadata({ saveListIndex: true })
+    expect((await store.readListIndex?.())?.[0]?.header.createdAt).toBe(header.createdAt)
+    await using previousReader = await store.open(header.id, 'read')
+    await store.withReadScope(async (scope) => {
+      await using reservation = await store.reserveDeletion(header.id)
+      await expect(store.clearHistory!(header.id, build)).rejects.toThrow('active write handle')
+      await reservation.release()
+      await store.clearHistory!(header.id, build)
+      expect(await store.readListIndex?.()).toBeUndefined()
+      await expect(previousReader.read()).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
+      await expect(scope.read(header.id)).rejects.toBeInstanceOf(SessionPersistenceReadScopeChangedError)
+    })
     const next = await store.stat(header.id)
     expect(next?.header).toEqual({ ...previous?.header, createdAt: header.createdAt + 1 })
     expect(next?.revision).not.toBe(previous?.revision)
@@ -3351,8 +3370,10 @@ describe('JsonlSessionPersistence listing concurrency', () => {
     listingProbe.delayMs = 0
     listingProbe.inFlight = 0
     listingProbe.maxInFlight = 0
+    listingProbe.paths.length = 0
     listingProbe.directoryReads.length = 0
     listingProbe.failures.clear()
+    listingProbe.beforeRead = undefined
     await listingCtx.fiber.dispose()
     await rm(listingRoot, { recursive: true, force: true })
   })
@@ -3427,5 +3448,44 @@ describe('JsonlSessionPersistence listing concurrency', () => {
     await expect(listingCtx.sessionPersistence.list()).rejects.toBe(laterSessionFailure)
     listingProbe.failures.set(earlierSession, earlierSessionFailure)
     await expect(listingCtx.sessionPersistence.list()).rejects.toBe(earlierSessionFailure)
+  })
+
+  it('skips durable-mkdir staging directories under the root during listing and lookup', async () => {
+    await seed('/work-a', ['staging-kept'])
+    const staging = join(listingRoot, `${DURABLE_MKDIR_STAGING_PREFIX}cMduhM`)
+    await mkdir(staging)
+    const cold = new Context()
+    try {
+      await cold.plugin(JsonlSessionPersistence, { root: listingRoot, compression: 'none', listConcurrency: 2 })
+      listingProbe.beforeRead = async (path) => {
+        if (path === staging) await rm(staging, { recursive: true, force: true })
+      }
+      listingProbe.active = true
+      expect((await cold.sessionPersistence.list()).map(s => s.header.id)).toEqual(['staging-kept'])
+      expect(await cold.sessionPersistence.stat(brandString<SessionId>('absent'))).toBeUndefined()
+      listingProbe.active = false
+    } finally {
+      await cold.fiber.dispose()
+    }
+    expect(listingProbe.paths).not.toContain(staging)
+  })
+
+  it('ignores a project directory that vanishes between root discovery and project scan', async () => {
+    await seed('/work-a', ['vanish-kept'])
+    await seed('/work-b', ['vanish-gone'])
+    const vanishedProject = projectDir(listingRoot, '/work-b')
+    const cold = new Context()
+    try {
+      await cold.plugin(JsonlSessionPersistence, { root: listingRoot, compression: 'none', listConcurrency: 2 })
+      listingProbe.beforeRead = async (path) => {
+        if (path === vanishedProject) await rm(vanishedProject, { recursive: true, force: true })
+      }
+      listingProbe.active = true
+      expect((await cold.sessionPersistence.list()).map(s => s.header.id)).toEqual(['vanish-kept'])
+      listingProbe.active = false
+    } finally {
+      await cold.fiber.dispose()
+    }
+    expect(listingProbe.paths).toContain(vanishedProject)
   })
 })

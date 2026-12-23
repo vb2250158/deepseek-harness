@@ -9,7 +9,7 @@ header:
   class: image-compaction
   pin: true
   promptChanges: 1
-  toolSchemasSource: escalation-approved
+  toolSchemasSource: session/text-turn
 permission: danger-full-access
 input:
   attachments:

@@ -1,11 +1,21 @@
 import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { LocalBashExecutor } from '@deepseek-ai/dsh-bash-local'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import * as adapter from './snapshot-shell-path.ts'
+
+it('locates Git Bash only for Windows replay processes', () => {
+  const bin = adapter.snapshotGitBashDirectory()
+  if (process.platform === 'win32') {
+    expect(bin !== undefined && existsSync(join(bin, 'bash.exe'))).toBe(true)
+  } else {
+    expect(bin).toBeUndefined()
+  }
+})
 
 it.skipIf(process.platform === 'win32')('translates only the exact fixture command and preserves real shell failures', async () => {
   const root = await mkdtemp(join(tmpdir(), 'snapshot-shell-'))

@@ -96,6 +96,8 @@ interface BenchOptions {
   nextStep?: InboxState['next-step']
   /** The hub's steer-all face (empty-draft accelerated Enter). */
   steerQueue?: () => void
+  /** Queue-resume handler injected into the composer bar. */
+  resumeQueue?: () => Promise<void>
   variant?: 'hero' | 'composer'
   occurrence?: 'main' | 'embedded'
   registerFileIntake?: ComposerFileIntake
@@ -171,6 +173,7 @@ function bench(over?: BenchOptions) {
   if (over?.attachments !== undefined) shell.addAttachments(over.attachments.map(attachment => attachment.id))
   const stop = vi.fn()
   const retry = vi.fn()
+  const resumeQueue = over?.resumeQueue ?? vi.fn(() => Promise.resolve())
   const removeAttachment = vi.fn((id: DraftAttachmentId) => { shell.removeAttachment(id) })
   const menuLauncher = createSnapshotStore<string | null>(over?.commandMenuOpen === true ? 'command' : null)
   const busyEnter = createSnapshotStore<'queue' | 'steer'>(over?.busyEnter ?? 'queue')
@@ -231,6 +234,7 @@ function bench(over?: BenchOptions) {
     toggleCommandMenu: over?.toggleCommandMenu ?? vi.fn(),
     useBusyEnter: bindSnapshotSelector(busyEnter),
     retry,
+    resumeQueue,
     useStopShortcut: bindSnapshotSelector(stopShortcut),
     useNotices: bindSnapshotSelector(shell.notices),
     useLexicon: bindSnapshotSelector(shell.lexicon),
@@ -260,26 +264,28 @@ function bench(over?: BenchOptions) {
     && (!sendableDraft || over.blocked !== undefined)
   // A running steer-capable composer (ordinary session or continuable child)
   // labels Send by the delivery mode it performs over a plain message draft;
-  // idle sessions, one-shot children, locked composers, drafts with a pending
-  // upload, and `/` command lines keep plain Send. The mirror models
-  // plain-phase drafts only: cases that claim a command or freeze the machine
-  // query the DOM directly.
+  // idle sessions, one-shot children, locked composers, and `/` command lines
+  // keep plain Send. Cases that claim a command or freeze the machine query
+  // the DOM directly.
   const composerLocked = over?.disabled === true || over?.inert === true || over?.blocked !== undefined
   // An upload in flight never decides the label: the send starts at once.
   const plainMessageDraft = sendableDraft && !(over?.draft?.trimStart().startsWith('/') ?? false)
-  const primaryLabel = primaryStops
+  const primaryResumesQueue = over?.running !== true && steeringAvailable && !sendableDraft && !composerLocked
+    && (over?.queue?.length ?? 0) > 0 && !(over?.deniedEndpoints ?? []).includes('session/resumeQueue')
+  const labelWithoutResume = primaryStops
     ? '停止生成'
     : over?.retryableFailure !== undefined && !sendableDraft && over.running !== true && over.subagent === undefined && !composerLocked
-      && !(over.nextStep ?? []).some(message => message.source.kind === 'user')
+      && (over.queue?.length ?? 0) === 0 && !(over.nextStep ?? []).some(message => message.source.kind === 'user')
       ? '继续生成'
       : over?.running === true && steeringAvailable && !composerLocked && plainMessageDraft
         ? ((over.busyEnterOverride ?? over.busyEnter) === 'steer' ? '插话发送' : '排队发送')
         : '发送消息'
+  const primaryLabel = primaryResumesQueue ? '继续发送队列' : labelWithoutResume
   const button = view.container.querySelector<HTMLButtonElement>(`button[aria-label="${primaryLabel}"]`)!
   const interruptButton = view.container.querySelector<HTMLButtonElement>('button[aria-label="停止生成"]')
   return {
     view, textarea, button, interruptButton, props, sink, shell, wiring: shell, session, stop, removeAttachment, slotCalls,
-    menuLauncher, busyEnter, stopShortcut, retry,
+    menuLauncher, busyEnter, stopShortcut, retry, resumeQueue,
     steerQueue: over?.steerQueue,
     get placeholder() { return placeholderOf(view.container) },
     get inputDisabled() { return textarea.getAttribute('aria-disabled') === 'true' },
@@ -308,6 +314,73 @@ it.each([
 ])('keeps the continue action unavailable with %j', (options) => {
   const b = bench({ ...options, retryableFailure: 2 as SessionSeq })
   expect(b.view.queryByRole('button', { name: '继续生成' })).toBeNull()
+})
+
+it('switches the empty idle primary button to Resume queue while queued rows exist', async () => {
+  const pending = Promise.withResolvers<undefined>()
+  const resumeQueue = vi.fn(() => pending.promise)
+  const b = bench({ queue: [row('q1'), row('q2')], resumeQueue })
+  expect(b.button.disabled).toBe(false)
+  expect(b.button.getAttribute('aria-label')).toBe('继续发送队列')
+  fireEvent.click(b.button)
+  expect(resumeQueue).toHaveBeenCalledOnce()
+  expect(b.button.disabled).toBe(true)
+  expect(b.sink).not.toHaveBeenCalled()
+  pending.resolve(undefined)
+  await vi.waitFor(() => { expect(b.button.disabled).toBe(false) })
+  await act(async () => { b.shell.setDraft('A new instruction') })
+  const send = b.view.getByRole('button', { name: '发送消息' })
+  fireEvent.click(send)
+  await vi.waitFor(() => { expect(b.sink).toHaveBeenCalledOnce() })
+  expect(b.sink.mock.calls[0]?.[0]).toBe('A new instruction')
+  expect(resumeQueue).toHaveBeenCalledOnce()
+})
+
+it('shows Send while a new attachment uploads and older messages remain queued', () => {
+  const id = 'pending-queue-file' as DraftAttachmentId
+  const b = bench({
+    queue: [row('q1')],
+    attachments: [{ kind: 'file', id, file: new File(['hello'], 'queued.txt') }],
+    fileUploads: { [id]: { status: 'uploading', loaded: 0 } },
+  })
+  expect(b.view.queryByRole('button', { name: '继续发送队列' })).toBeNull()
+  expect(b.view.getByRole('button', { name: '发送消息' })).toBe(b.button)
+  expect(b.button.disabled).toBe(false)
+  expect(b.button.hasAttribute('data-uploads-pending')).toBe(true)
+})
+
+it('shows a toast and re-enables the button when resuming the queue fails', async () => {
+  const deferred = Promise.withResolvers<undefined>()
+  const failing = bench({
+    queue: [row('q1')],
+    resumeQueue: vi.fn(() => deferred.promise),
+  })
+  fireEvent.click(failing.button)
+  expect(failing.button.disabled).toBe(true)
+  deferred.reject(new Error('offline'))
+  await vi.waitFor(() => {
+    expect(failing.view.getByText('继续发送失败，请重试')).toBeTruthy()
+    expect(failing.button.disabled).toBe(false)
+  })
+  failing.view.unmount()
+})
+
+it('keeps the primary button visible for queue resume when session/prompt is denied but session/resumeQueue is allowed', () => {
+  const b = bench({ queue: [row('q1')], deniedEndpoints: ['session/prompt'] })
+  expect(b.button.getAttribute('aria-label')).toBe('继续发送队列')
+  expect(b.button.disabled).toBe(false)
+})
+
+it.each([
+  { running: true },
+  { draft: 'typed' },
+  { attachments: [{ kind: 'image' as const, id: 'image' as DraftAttachmentId, file: new File([], 'x.png'), previewUrl: 'blob:test' }] },
+  { blocked: { reason: 'Select a model' } },
+  { subagent: { address: { mode: 'one-shot' as const, parentSessionId: 'parent' as SessionId, childSessionId: SID } } },
+  { deniedEndpoints: ['session/resumeQueue'] },
+])('keeps the queue-resume primary action unavailable with %j', (options) => {
+  const b = bench({ ...options, queue: [row('q1')] })
+  expect(b.view.queryByRole('button', { name: '继续发送队列' })).toBeNull()
 })
 
 function attachmentOwner(slotCalls: readonly { key: string; owner: unknown }[]): ComposerAttachmentsOwnerProps {

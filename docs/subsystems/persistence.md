@@ -223,7 +223,7 @@ interface SessionHeaderMeta {
 }
 ```
 
-Direct replay uses `ctx.agents.create({ sessionId, seed, meta })`. A fork instead supplies `seed`, `parentSource: { sessionId, endSeq }`, `inheritedEventCount`, and `meta.isSeeded: true`: the parent source names a parent and the exclusive length of the prefix the seed shares with it. The `sessionData` provider validates the complete child log and passes `SessionPersistence.create()` a `parentSource` of `{ sessionId, endSeq, continuation }`, where `continuation` holds the child's events from `endSeq`. The backend waits for an open parent writer to store its accepted events, takes the first `endSeq` events from the parent's stored log by reference or copy, and stores that prefix and the continuation before returning its writer. Only agent-loop-published Sessions follow the live persistence path. Resuming a persisted Session into a live Agent uses `ctx.agents.resume({ resumeSessionId })`.
+For direct replay, await `ctx.sessionData.create(sessionId, meta, { seed, signal })`. For a fork, await `parent.session.readonlyView().fork(childId, { at, meta, signal })`. Pass the resulting data to `ctx.agents.createFromData(data, { signal })`. The fork supplies `seed`, `parentSource: { sessionId, endSeq }`, `inheritedEventCount`, and `meta.isSeeded: true`. `parentSource` identifies the parent Session and the exclusive end of the prefix inherited by the child. The `sessionData` provider validates the complete child log and passes `SessionPersistence.create()` a `parentSource` of `{ sessionId, endSeq, continuation }`, where `continuation` holds the child's events from `endSeq`. The backend waits for an open parent writer to store its accepted events, takes the first `endSeq` events from the parent's stored log by reference or copy, and stores that prefix and the continuation before returning its writer. Only agent-loop-published Sessions follow the live persistence path. Resuming a persisted Session into a live Agent uses `ctx.agents.resume({ resumeSessionId })`.
 
 ## Construction modes and preparation ownership
 
@@ -335,6 +335,15 @@ type SessionPersistenceMetadata = Pick<SessionPersistenceSnapshot, 'header' | 'f
 Catalog and header-filtering consumers use `readMetadata`/`listMetadata` for `SessionPersistenceMetadata`; revision-based readers retain `stat`/`list`. The optional snapshot `eventCount`/`sizeBytes` fields remain backend observations for consumers that need them. Session listing reads headers plus identity-checked projection-cache hints without opening cold logs.
 
 `SessionPersistenceReadScope` is callback-scoped: `consistency` distinguishes live reads from captured selected sources, `observedAt` timestamps source discovery, and `omittedSourceCount` reports known unreadable headers. Its `read(id)` returns a validated `SessionInspection`, never write ownership. Source changes reject; scope release or cancellation drains outstanding reads. This is not a cross-file atomic snapshot; see the [service reference](../../packages/session/session-persistence/README.md).
+
+<a id="session-deletion"></a>
+
+## Session deletion
+
+Deletion is an optional backend capability that `capabilities().delete` reports. `reserveDeletion(id)` takes and keeps the session's cross-process write lock without waiting and returns a `SessionDeletionReservation`. It rejects with `SessionAlreadyOwnedError` while a writer in this process or another process holds the session, and with a `HarnessError` coded `SESSION_DELETE_UNSUPPORTED` when the backend cannot delete. A session that does not exist still yields a reservation, which holds only this process's write claim.
+- While the reservation is held, a stored session's `create` and write open are refused in every process; an id with no stored history is refused only within the holding process. `open(id, 'read')`, `stat`, and `list` keep working, so owners can still read the log before it goes. `reservation.delete()` removes the stored history; afterwards `stat` returns `undefined`, `list` omits the session, and `open` throws `SessionPersistenceNotFoundError`. `reservation.release()` and disposal end the reservation without deleting. The reservation lasts only while its process lives.
+
+Deleting a session never changes another stored session: forks created from it with a copied `parentSource` prefix keep their history. The JSONL backend renames the session directory to residue before removing it; the SQLite backend reports `delete: false` because forks share stored Segments.
 
 ## The backend
 
@@ -497,6 +506,26 @@ abstract list(options?: SessionPersistenceListOptions): Promise<readonly Session
  * @returns the callback result after outstanding reads have settled.
  */
 async withReadScope<T>( callback: (scope: SessionPersistenceReadScope) => Promise<T>, options?: SessionPersistenceListOptions, ): Promise<T>
+
+/**
+ * Report the optional operations this backend supports.
+ * @returns the backend's fixed capability set.
+ */
+abstract capabilities(): SessionPersistenceCapabilities
+
+/**
+ * Take and keep the session's cross-process write lock for deletion,
+ * without waiting. A session that does not exist still yields a
+ * reservation, which holds only this process's write claim.
+ * @param id - the session to reserve.
+ * @param options - optional cancellation.
+ * @returns the held reservation; the caller must delete or release it.
+ * @throws {SessionAlreadyOwnedError} when this process has an active writer
+ *   for the session or another process holds its write lock.
+ * @throws {HarnessError} with `SESSION_DELETE_UNSUPPORTED` when
+ *   {@link capabilities} reports `delete: false`.
+ */
+abstract reserveDeletion( id: SessionId, options?: SessionPersistenceReserveDeletionOptions, ): Promise<SessionDeletionReservation>
 ```
 
 Types: [Session](session.md) · [SessionId](core.md)

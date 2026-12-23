@@ -162,6 +162,7 @@ export class JsonlGenerationTargetConflictError extends Error {
 export interface JsonlPhysicalIdentity {
   readonly dev: bigint
   readonly ino: bigint
+  readonly birthtimeNs: bigint
   readonly size: bigint
   readonly mtimeNs: bigint
   readonly ctimeNs: bigint
@@ -240,8 +241,17 @@ function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
   return typeof (error as NodeJS.ErrnoException | null)?.code === 'string'
 }
 
+/**
+ * Identify one physical file across appends and tail repair.
+ * @param value - stat details for the generation.
+ * @returns the device, inode, and file birth timestamp combined for comparison.
+ */
+export function fileIncarnation(value: JsonlPhysicalIdentity): string {
+  return [value.dev, value.ino, value.birthtimeNs].join(':')
+}
+
 function identity(value: JsonlPhysicalIdentity): string {
-  return [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':')
+  return [fileIncarnation(value), value.size, value.mtimeNs, value.ctimeNs].join(':')
 }
 
 /**
@@ -275,6 +285,7 @@ async function readStableSnapshot(
       return { bytes, identity: after }
     }
     if (attempt === 1) {
+      if (fileIncarnation(before) !== fileIncarnation(after)) throw new JsonlGenerationSourceChangedError(path)
       return { bytes: bytes.subarray(0, Number(before.size)), identity: before }
     }
     before = after

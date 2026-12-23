@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { basename, delimiter, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { snapshotGitBashDirectory } from '../../scripts/snapshot-shell-path.ts'
 import {
   assertPersistedSessionVersion,
   assertSessionFixtureVersion,
@@ -80,6 +81,7 @@ const MINIMAL_BASH_DESCRIPTION = `Run commands in a bash shell
 * Please avoid commands that may produce a very large amount of output.
 * Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.`
 
+const snapshotBashBin = snapshotGitBashDirectory()
 const mode = process.env.DSH_SNAPSHOT ?? 'replay'
 /** Every input reports one fixed zone, so recorded prompts and their time context do not follow the host zone. */
 const SNAPSHOT_TIME_ZONE = 'UTC'
@@ -947,7 +949,7 @@ async function runScenario(scenario: CorpusScenario): Promise<{
   const env: Record<string, string> = {
     ...Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== undefined)) as Record<string, string>,
     ...recording ? {} : REPLAY_CREDENTIAL_ENV,
-    ...process.platform === 'win32' ? { PATH: `C:/Program Files/Git/bin;${process.env.PATH ?? ''}` } : {},
+    ...snapshotBashBin === undefined ? {} : { PATH: `${snapshotBashBin};${process.env.PATH ?? ''}` },
     // A runtime that receives a prompt without a zone, such as an SDK subagent child, samples this process zone.
     TZ: SNAPSHOT_TIME_ZONE,
     DSH_SNAPSHOT: mode,
@@ -1659,7 +1661,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
           source: { ...(initialMessages[0]?.source as JsonObject), reset: true },
         })
         expect(continuationMessages[0]?.id).not.toBe(initialMessages[0]?.id)
-        expect(summaryMessages.slice(0, -1)).toEqual(initialMessages)
+        expect(summaryMessages.slice(0, -2)).toEqual(initialMessages)
+        expect(summaryMessages.at(-2)).toMatchObject({ role: 'assistant', content: [{ type: 'text', text: 'SDK_COMPACT_READY' }] })
         expect(summaryMessages.at(-1)).toMatchObject({ role: 'user', content: [{
           type: 'text', text: expect.stringContaining('CONTEXT CHECKPOINT COMPACTION'),
         }] })
@@ -1668,7 +1671,9 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
         const texts = continuationBlocks.flatMap(block => block.type === 'text' ? [block.text] : [])
         expect(texts).not.toContain('/compact')
         expect(texts).not.toContain(done?.data.text)
-        expect(texts).toContain('SDK_COMPACT_READY')
+        // The checkpoint replaces the reply and quotes it as recent dialogue.
+        expect(texts).not.toContain('SDK_COMPACT_READY')
+        expect(texts.join('\n')).toContain('[Assistant] SDK_COMPACT_READY')
       }
       if (scenario.name === 'ptc-cancel' || scenario.name === 'ptc-cancel-scoped') {
         const events = results.flatMap(result => result.events)

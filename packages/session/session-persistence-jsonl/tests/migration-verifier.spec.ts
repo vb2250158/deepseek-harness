@@ -38,7 +38,7 @@ function worker(index = 0): FakeWorker {
 }
 
 const result = {
-  identity: { dev: 1n, ino: 2n, size: 3n, mtimeNs: 4n, ctimeNs: 5n },
+  identity: { dev: 1n, ino: 2n, birthtimeNs: 0n, size: 3n, mtimeNs: 4n, ctimeNs: 5n },
   bytes: 3,
   digest: 'digest',
 }

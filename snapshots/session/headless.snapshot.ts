@@ -5,7 +5,7 @@ import { chmod, cp, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, s
 import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import ts from 'typescript'
@@ -13,6 +13,7 @@ import { deriveEventMessage, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-ses
 import { foldSurface } from '@deepseek-ai/dsh-session-store'
 import { releasedV0SessionFormatCodec } from '@deepseek-ai/dsh-session-format-v0-to-v1'
 import type { SessionFormatEvent, SessionFormatMigrationContext } from '@deepseek-ai/dsh-session-format'
+import { snapshotGitBashDirectory } from '../../scripts/snapshot-shell-path.ts'
 import { assertWorkspaceOutsideTemp, outsideTempWorkspaceParent } from '../../scripts/snapshot-workspace-parent.ts'
 import {
   assertPersistedSessionVersion,
@@ -660,11 +661,7 @@ const hasPwsh = spawnSync(
   { encoding: 'utf8' },
 ).status === 0
 // The recorded shell corpus explicitly composes Git Bash on Windows.
-const gitExecPath = process.platform === 'win32' ? spawnSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }) : undefined
-const snapshotBashBin = gitExecPath === undefined ? undefined : resolve(gitExecPath.stdout.trim(), '../../../bin')
-if (snapshotBashBin !== undefined && (gitExecPath?.status !== 0 || !existsSync(join(snapshotBashBin, 'bash.exe')))) {
-  throw new Error('Recorded Bash snapshots require the Git Bash executable from the installed Git distribution')
-}
+const snapshotBashBin = snapshotGitBashDirectory()
 const scenarioByName = new Map(scenarios.map(scenario => [scenario.name, scenario]))
 const compositionOwners = new Map<string, HeadlessScenario>()
 const headerPins = new Map<string, HeadlessScenario>()
@@ -955,7 +952,7 @@ function verifyNoMcpServers(log: string, ptc: boolean): void {
   for (const prompt of prompts) {
     expect(prompt).not.toMatch(/\bMCP\b|mcp__/)
     expect(prompt).not.toMatch(/list_mcp_resources|list_mcp_resource_templates|read_mcp_resource/)
-    if (ptc) expect(prompt).toContain('declare const tools:')
+    if (ptc) expect(prompt).toContain('tools.bash: (args:')
   }
 }
 
@@ -1487,7 +1484,12 @@ describe('headless recorded-session snapshots', () => {
       || mode === 'record' && scenario.manifest.sessionFormat !== undefined
     const scenarioTest = skipped ? it.skip : mode === 'replay' ? it.concurrent : it
     const inputLabel = retainedToolInput === undefined ? '' : ' from retained V3 input'
-    const bashProtocolCarrier = scenario.name === 'tool-call-turn' || scenario.name === 'compaction-recovery'
+    // The PTC recordings describe the same portable Bash catalog as compaction recovery.
+    // Keep platform-only diagnostic skills out of these recordings without changing the shipped profile.
+    const bashComposition = ['advanced-toolchain', 'ptc-shell', 'mcp-resources-ptc', 'ptc']
+    const ptcBash = snapshotBashBin !== undefined && (scenario.name === 'ptc-persistent-scoped'
+      || (scenario.manifest.permission !== 'workspace-write' && bashComposition.includes(scenario.manifest.composition)))
+    const bashProtocolCarrier = scenario.name === 'tool-call-turn' || scenario.name === 'compaction-recovery' || ptcBash
     scenarioTest(`${mode}s ${scenario.name}${inputLabel} through dsh --profile headless`, async () => {
       let fixtureFiles = retainedToolInput === undefined
         ? recordingFixtureNames(await readdir(scenario.dir), mode) : [retainedToolInput]
@@ -1516,6 +1518,7 @@ describe('headless recorded-session snapshots', () => {
         join(baseComposition.dir, 'cordis.yml'),
         ...composition === baseComposition && !replaying ? [] : [compositionPatch],
         ...model === undefined ? [] : [join(baseComposition.dir, 'model.cordis.yml')],
+        ...ptcBash ? [join(snapshotsRoot, 'compaction-recovery', 'runtime.cordis.yml')] : [],
         ...existsSync(join(scenario.dir, 'runtime.cordis.yml')) ? [join(scenario.dir, 'runtime.cordis.yml')] : [],
       ]
       const patchRoot = '.snapshot-patches'
@@ -1609,6 +1612,20 @@ describe('headless recorded-session snapshots', () => {
           },
           inspect: async (cwd) => {
             actualLogs = await persistedSessions(cwd, task)
+            if (scenario.name === 'ptc-persistent-scoped' || scenario.name === 'ptc-policy-change') {
+              const results = parseSessionLog(actualLogs[0]!.content)
+                .flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+              const output = (call: string) => results.find(result => result.toolCallId === call)
+                ?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+              if (scenario.name === 'ptc-persistent-scoped') {
+                expect(output('call_reuse')).toContain('"sameDirectory": true')
+                expect(output('call_exit')).toContain('exited (7, signal null)')
+                expect(output('call_recover')).toContain('"missing": true')
+              } else {
+                expect(output('call_wait')).toContain('sandbox mode changed')
+                expect(output('call_check')).toContain('"denied":true')
+              }
+            }
             if (scenario.name === 'empty-response-retry-current') {
               const events = parseSessionLog(actualLogs[0]!.content)
               expect(events.filter(event => event.type === 'assistant/attempt' || event.type === 'llm/retry'

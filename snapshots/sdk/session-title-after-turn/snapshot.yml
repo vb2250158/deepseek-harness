@@ -6,5 +6,6 @@ recording: authored
 header:
   class: session-title
   pin: true
+  systemPromptSource: session/office-skills
 replay:
   override: true

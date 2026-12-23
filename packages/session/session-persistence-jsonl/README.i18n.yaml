@@ -9,14 +9,14 @@
   en: 719697c849e36229
   zh: 466ab1b89c10020c
 /deepseek-ai-dsh-session-persistence-jsonl/summary:
-  en: 398430859e9cfee2
-  zh: cfa56d2edabea8f0
+  en: 7cdd5389f5858df6
+  zh: 81ad65aeab66dd0a
 /deepseek-ai-dsh-session-persistence-jsonl/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-session-persistence-jsonl/use-this-package:
-  en: 65337b328826531c
-  zh: 905fa67a335cd076
+  en: 7c0251e67d09721c
+  zh: 91dfef49135fc24f
 /deepseek-ai-dsh-session-persistence-jsonl/use-this-package/when-to-choose-it:
   en: 8fca7647035f8795
   zh: 0bfb12da95611091
@@ -27,8 +27,11 @@
   en: e20cf32540d7c785
   zh: 67e182529e9211ca
 /deepseek-ai-dsh-session-persistence-jsonl/use-this-package/durability-and-crash-semantics:
-  en: 7109ce4060479704
-  zh: 6912f19ace7ffbe1
+  en: 1765f271d3df311d
+  zh: 5c843a72ab94bccf
+/deepseek-ai-dsh-session-persistence-jsonl/use-this-package/deleting-a-session:
+  en: 5a6743f132500640
+  zh: d302bb848dbf20db
 /deepseek-ai-dsh-session-persistence-jsonl/use-this-package/reading-the-logs:
   en: cd057b6d4841f786
   zh: e87fd1043244c051
@@ -42,8 +45,8 @@
   en: 5aaf80115840318f
   zh: 0b0fb2b2e085a111
 /deepseek-ai-dsh-session-persistence-jsonl/understand-the-implementation/source-map:
-  en: 2a4fd4bde1da0a1b
-  zh: d7a8cbdad7beee09
+  en: 01077a0a4ae0fe6e
+  zh: 7c2efb2bfec4f3fa
 /deepseek-ai-dsh-session-persistence-jsonl/further-exploration:
   en: a0a0cdd330bf6b4f
   zh: 4892f2bdbb2c21e2
@@ -63,8 +66,8 @@
   en: 53ce4da7ce68d21c
   zh: 10f40bc354100f77
 /deepseek-ai-dsh-session-persistence-jsonl/known-limitations-and-deferred-work:
-  en: c46c91a811abc547
-  zh: 41fb942d4e61e544
+  en: 30979be1e429c34c
+  zh: d8a93447318b7d5e
 /deepseek-ai-dsh-session-persistence-jsonl/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

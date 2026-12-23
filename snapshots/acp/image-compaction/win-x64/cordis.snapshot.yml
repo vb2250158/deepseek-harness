@@ -48,9 +48,9 @@
                 # Route-priced request images at the provider cap; the small
                 # context window turns that visual pressure into an automatic
                 # compaction the text-only heuristic would not trigger.
-                # The floored 0.8 threshold is 9798 tokens: the initial canonical
-                # request fits, while its first acknowledgement crosses it.
-                contextWindow: 12248
+                # A threshold of 8772 tokens separates the first request
+                # (8753 tokens) from the next image-bearing request (8792).
+                contextWindow: 10966
                 imageRequestTokens: 384
 
 - id: attachment-local
@@ -64,7 +64,8 @@
   name: '@deepseek-ai/dsh-compaction-basic'
   config:
     headroomTokens: 0
-    maxTokens: 8192
+    # Leave room for the 8773-token summary input before the image-budget denial.
+    maxTokens: 1024
     retainTokens: 100
 
 - insert:

@@ -9,9 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `dsh-session-persistence-jsonl` to keep one append-only JSONL log per session and retain immutable historical generations. Records use checksummed Zstandard frames by default. Set `compression: 'none'` for plain text. The root directory is the only required setting. Persistence handles expose the current logical `SessionEvent` stream while the backend handles lazy materialization, [supported historical-format migration](../session-format-catalog/README.md), and torn-tail recovery.
-
-An opt-in metadata listing atomically saves a rebuildable disk catalog in `.session-list-index-v1.json` under the configured session root. The startup reader validates the root, encoding, index version, session headers and source generation versions.
+Use `dsh-session-persistence-jsonl` to keep an append-only log per session and preserve immutable historical generations. Only the root directory is required. Records use checksummed Zstandard frames by default. Set `compression: 'none'` for plain text. Read the current `SessionEvent` stream with lazy materialization, [historical-format migration](../session-format-catalog/README.md), and torn-tail recovery.
 
 ## Table of Contents
 
@@ -30,6 +28,8 @@ An opt-in metadata listing atomically saves a rebuildable disk catalog in `.sess
 Mount this backend when a composition needs durable sessions backed by per-session files. The common path is explicit: load the session service, mount the backend, and give it a root directory.
 
 Materialized `stat()` and `list()` snapshots include the file modification time as `modifiedAt`, in Unix epoch milliseconds. Pending sessions omit it; recovery readers can exclude old artifacts before reading their full logs.
+
+An opt-in metadata listing atomically saves a rebuildable disk catalog in `.session-list-index-v1.json` under the configured session root. The startup reader validates the root, encoding, index version, session headers and source generation versions. Deletion and clear-history invalidate the persisted hint and fence earlier saves from that backend. A later full metadata listing can rebuild it.
 
 `withReadScope` discovers selected generations and direct-child membership once per pass. It retains only headers, source paths, and physical identities between reads. A scoped read validates its own selected generation and actual direct children before and after decoding; replaced, removed, or superseded sources reject instead of mixing old revisions with new events. Children added after discovery belong to the next pass. Unreadable headers contribute to conservative historical revisions and `omittedSourceCount`. Scoped preparation never enters the ordinary-open memo and never publishes a successor; ordinary `open` keeps its latest-relationship checks. The first pass still reads changed historical bodies, while unchanged revisions require only metadata.
 
@@ -84,13 +84,17 @@ Session ids are injectively escaped to one safe path segment before use (no trav
 
 ### Durability and crash semantics
 
-Clearing history publishes a synced replacement for the current JSONL generation under the Session’s write lease. Earlier format artifacts are retained according to the [migration policy](../../../.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.md).
+Clearing history publishes a synced replacement for the current JSONL generation under the Session’s write lease. Earlier format artifacts are retained according to the [migration policy](../../../.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.md). A read handle following a current file refuses a replacement with `SessionPersistenceNotFoundError`, including a delete followed by creation under the same ID. Open a new handle to read the replacement.
 
 A session is materialized lazily: `create(header)` writes nothing and returns the owned write handle, and the handle's first `append` writes and `fsync`s the encoded header and first batch through a no-overwrite publish — so a created-but-never-appended session leaves nothing on disk unless its owner calls `handle.flush()`, which publishes one header frame without an event. Each subsequent batch appends lines or one compressed frame and `fsync`s before the append resolves; a caught write or sync failure rolls the file back to its prior length. Committed events are never rewritten. After a crash, the stored log keeps its interrupted final turn — every record in the committed prefix survives, and the resuming reader appends synthetic closers through its write handle. An incomplete final raw line is discarded. A torn final Zstandard frame contributes only its complete decoded JSONL records; a write handle truncates the torn bytes and durably rewrites those recovered records before its first new batch. Checksum, decompression, or structural failure in a complete committed frame rejects as corruption.
 
 The current-generation scanner applies the current codec owner’s structural admission checks before recoverable-tail handling. Retired required PTC tags and `request/header.header.system` refuse the file even after an earlier malformed row; recovery never truncates them as ordinary damaged tail data.
 
-Unloading the backend waits for the consumer unloads it triggers through `sessionPersistence` injection before removing live-event listeners and draining and closing remaining handles. Consumers must register cleanup in that injecting scope; unrelated scopes and explicit Session or handle closure have their own lifetimes. Programmatic mounting uses the plugin namespace (`import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'`) with `ctx.plugin`; access storage through `ctx.sessionPersistence`.
+Unloading the backend waits for the consumer unloads it triggers through `sessionPersistence` injection before removing live-event listeners and draining and closing remaining handles. Backend teardown cancels pending deletion reservations, waits for lock acquisition cleanup, and releases any held reservations. Consumers must register cleanup in that injecting scope; unrelated scopes and explicit Session or handle closure have their own lifetimes. Programmatic mounting uses the plugin namespace (`import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'`) with `ctx.plugin`; access storage through `ctx.sessionPersistence`.
+
+### Deleting a session
+
+`capabilities()` reports `delete: true`. `reserveDeletion(id)` records an in-process write claim that refuses this process's write opens and creates of the id, then takes `session.lock`; a session without a directory takes only the claim. `reservation.delete()` renames the session directory within its project directory to `<encoded-id>~deleting-<token>`, which removes the session from every lookup in one step, releases the lock and claim, and removes the renamed directory with every generation and temporary file in it. Encoded ids never contain `~deleting-`, so listings skip such residue and remove it; a removal that fails is logged and retried by a later listing, including residue that a crash after the rename left behind. After taking the lock, `reserveDeletion` reads the selected log's header and refuses an id whose stored log names another session, which a case-insensitive filesystem can resolve into the same directory; an unreadable header still deletes, because removal is the repair path for damaged logs. Deletion reads no event, so deleting a historical-format parent never migrates its children, and forks keep their copied history.
 
 ### Reading the logs
 
@@ -137,6 +141,7 @@ The default artifact is a standard concatenation of independent Zstandard frames
 | [`src/migration-verifier.ts`](src/migration-verifier.ts) | Worker lifecycle for staged and competing-generation verification |
 | [`src/zstd.ts`](src/zstd.ts) | Zstandard frame compression, decoding, and frame scanning |
 | [`src/win32.ts`](src/win32.ts) | Windows write-through publish and directory creation |
+| [`src/deletion.ts`](src/deletion.ts) | Deletion reservations: rename to residue, release, and residue removal |
 
 </details>
 
@@ -182,7 +187,7 @@ These limits define when this backend is a poor fit or needs special operational
 - **Format migration preserves the configured encoding and supports only the catalogued chain** — this build migrates supported historical generations to the current format; changing compression requires a separate root, and retained predecessors do not provide automatic fallback or downgrade support.
 - **The flat-file storage layout does not load** — use a separate root or move pre-release artifacts into the project/session directory layout before loading.
 - **Compressed files are not directly line-readable** — use the backend to load them, or select `compression: 'none'` before writing a fresh root when external line readers are required.
-- **Nothing deletes session files** — logs accumulate under `root` until removed externally; the seam has no deletion API.
+- **Only explicit deletion removes session files** — logs accumulate under `root` until a caller deletes a session through `reserveDeletion`; nothing prunes by age or size.
 - **One live writer per session** — the write-handle claim excludes a second writer inside the owning backend instance, and a kernel lock (non-blocking `flock(2)` on `session.lock`; on Windows a named kernel semaphore derived from that path, with no filesystem footprint) excludes every other instance and process; the lock is taken at write-open of an existing artifact and, for a created session, only right before its first materializing write, so an unmaterialized session leaves no filesystem footprint. A crashed holder's lock dies with its process, so its session is writable again immediately, while a live-but-wedged holder blocks writers until its process exits (on POSIX, removing the lock file forfeits that exclusion; release itself never removes it). Advisory `flock` is unreliable on some network filesystems (NFSv3), and the Windows semaphore name is per login session.
 - **Concurrent root disposal is not ordered** — Cordis can remove already-disposing consumers from its registry before the provider can join their cleanup. Dependency ordering here covers consumer unloads triggered by removing this provider.
 - **POSIX materialization requires hard-link support** — first append uses `link()` so same-id races fail instead of overwriting a committed log; Windows uses write-through rename without replacement.

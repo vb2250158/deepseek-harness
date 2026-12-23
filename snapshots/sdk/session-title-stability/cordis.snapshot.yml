@@ -58,8 +58,10 @@
         maxInputBytes: 4096
         maxOutputTokens: 32
         timeoutMs: 5000
-        provider: title-replay
-        model: title-model
+
+- id: auxiliary-model-session-title
+  config:
+    model: { provider: title-replay, model: title-model }
 
 # Title-only replay has the same tools on every platform.
 - id: tool-bash

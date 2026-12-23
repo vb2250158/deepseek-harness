@@ -229,6 +229,7 @@ export function AppFrame({
   const [dragging, setDragging] = useState(false)
   // A browser rail toggle commits the final column width in one layout pass.
   // Width interpolation otherwise reflows the active main panel on every frame.
+  // Other toggles animate; viewport changes take effect immediately.
   const [animating, setAnimating] = useState(0)
   const rightbarTrack = layoutInfo.rightbarTrack
   const previousTracks = useRef({ viewport, sidebarCollapsed, rightbarTrack, centeredSidebar })

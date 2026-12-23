@@ -34,9 +34,12 @@ import {
   type SessionPersistenceMetadata, type SessionPersistenceSnapshot, type SessionPersistenceStatOptions,
   type SessionInspection, type SessionPersistenceReadScope,
   type SessionPersistenceRevision as PersistenceRevision,
+  type SessionDeletionReservation, type SessionPersistenceCapabilities,
+  type SessionPersistenceReserveDeletionOptions,
 } from '@deepseek-ai/dsh-session-persistence'
 import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState } from './storage.ts'
 import { SessionWriteLease } from './lease.ts'
+import { isDeletionResidue, JsonlSessionDeletionReservation, type JsonlDeletionOwner } from './deletion.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, validateRestoredSessionHeader } from '@deepseek-ai/dsh-session'
@@ -49,12 +52,13 @@ import {
 import {
   compressZstdFrame, createZstdFrameDecoder, decompressZstdFrame, decompressZstdPrefix, scanZstdFrames,
 } from './zstd.ts'
-import { ensureDurableDirectoryWin32, publishNewFileWin32, replaceFileWin32 } from './win32.ts'
+import { DURABLE_MKDIR_STAGING_PREFIX, ensureDurableDirectoryWin32, publishNewFileWin32, replaceFileWin32 } from './win32.ts'
 import { verifyCurrentGenerationInWorker } from './migration-verifier.ts'
 import { prepareCatalogFacts } from './catalog-migration.ts'
 import {
   JsonlGenerationSourceChangedError,
   JsonlGenerationUnsupportedMigrationError,
+  fileIncarnation,
   prepareJsonlMigration,
   readStableJsonlFile,
   type JsonlGenerationFormatAdapter,
@@ -88,6 +92,7 @@ export type { JsonlCompression } from './format.ts'
 const COLD_LOG_MEMO_MAX_ENTRIES = 2
 
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
+const LIST_INDEX_FILENAME = '.session-list-index-v1.json'
 /**
  * Internal scheduling constant, not deployment configuration: balance
  * frame-boundary event-loop yields against `setImmediate` overhead. One frame
@@ -174,6 +179,7 @@ interface StoredLogBase extends FrozenStoredEvents {
 /** A decoded current generation that is already durable. */
 interface CurrentStoredLog extends StoredLogBase {
   readonly status: 'current'
+  readonly incarnation: string
 }
 
 /** A migrated historical generation retained until an explicit write open publishes it. */
@@ -253,6 +259,7 @@ function fileRevision(identity: JsonlPhysicalIdentity): PersistenceRevision {
   return brandString<PersistenceRevision>([
     identity.dev,
     identity.ino,
+    identity.birthtimeNs,
     identity.size,
     identity.mtimeNs,
     identity.ctimeNs,
@@ -367,6 +374,8 @@ function waitWithAbort<T>(operation: Promise<T>, signal?: AbortSignal): Promise<
 export class JsonlSessionPersistence extends SessionPersistence {
   private indexScan = 0
   private indexWrite: Promise<void> = Promise.resolve()
+  /** A failed unlink can leave a stale hint until the next successful unlink or save. */
+  private indexValid = true
   private root: string
   private compression: JsonlCompression
   /**
@@ -395,6 +404,21 @@ export class JsonlSessionPersistence extends SessionPersistence {
     revision: PersistenceRevision
     selected: ResolvedJsonlGeneration | undefined
   }>()
+  /** Bookkeeping that deletion reservations update when they end. */
+  private readonly deletionOwner: JsonlDeletionOwner = {
+    endReservation: async (id, lease) => {
+      try {
+        await lease?.release()
+      } finally {
+        this.tracker.releaseClaim(id)
+        this.tracker.dropDeletion(id)
+      }
+    },
+    forgetDeleted: (id, dir) => this.invalidateHistory(id, dir),
+    reportResidue: (path, error) => {
+      this.ctx.logger.warn(`${name}: deleted session residue "${path}" remains until a later listing removes it: ${String(error)}`)
+    },
+  }
 
   /**
    * @param ctx - context used for scoped diagnostics and filesystem reads.
@@ -577,12 +601,24 @@ export class JsonlSessionPersistence extends SessionPersistence {
           materialized: true,
           inheritedEventCount: stored.inheritedEventCount,
           primed: stored,
+          validateHistoricalSource: async (signal) => {
+            const { sourcePath } = stored.publication.source
+            const identity = await stat(sourcePath, { bigint: true }).catch((error: unknown) => {
+              if (isENOENT(error)) throw new SessionPersistenceNotFoundError(id)
+              throw error
+            })
+            signal?.throwIfAborted()
+            if (fileIncarnation(identity) !== fileIncarnation(stored.publication.value.sourceIdentity)) {
+              throw new SessionPersistenceNotFoundError(id)
+            }
+          },
         }
       } else {
         state = {
           cursor: 0,
           materialized: true,
           inheritedEventCount: stored.inheritedEventCount,
+          incarnation: stored.incarnation,
         }
       }
       return this.tracker.adopt(new JsonlSessionHandle(this, id, stored.meta, 'read', state))
@@ -611,25 +647,10 @@ export class JsonlSessionPersistence extends SessionPersistence {
         recoveredTail: stored.recoveredTail,
         inheritedEventCount: stored.inheritedEventCount,
         primed: stored,
+        incarnation: stored.incarnation,
       }, lease))
     } catch (error) {
-      // Free the in-process claim no matter how the kernel-lock release
-      // fares, and keep the original diagnostic: a release failure joins it
-      // instead of replacing it.
-      /* v8 ignore next -- typed backends and fs reject with Error */
-      const failure = error instanceof Error ? error : new Error(String(error))
-      let releaseFailure: Error | undefined
-      try {
-        await lease?.release()
-      } catch (raw: unknown) {
-        /* v8 ignore next -- lock releases reject with Error */
-        releaseFailure = raw instanceof Error ? raw : new Error(String(raw))
-      }
-      this.tracker.releaseClaim(id)
-      if (releaseFailure !== undefined) {
-        throw new AggregateError([failure, releaseFailure], `session "${id}": write open failed and its lock release failed`)
-      }
-      throw failure
+      throw await this.rollbackWriteClaim(id, lease, error, 'write open')
     }
   }
 
@@ -653,14 +674,14 @@ export class JsonlSessionPersistence extends SessionPersistence {
       const events = session.snapshotEvents()
       const content = await this.encodeMaterialization(session.header, session.inheritedEventCount, events, true)
       const tmp = await this.writeSyncedTempFile(selected.sourcePath, content)
+      let published = false
       try {
         if (process.platform === 'win32') await replaceFileWin32(tmp, selected.sourcePath)
-        else {
-          await rename(tmp, selected.sourcePath)
-          await this.syncDirPosix(dirname(selected.sourcePath))
-        }
+        else await rename(tmp, selected.sourcePath)
+        published = true
+        if (process.platform !== 'win32') await this.syncDirPosix(dirname(selected.sourcePath))
       } finally {
-        this.coldLogMemo.delete(id)
+        if (published) await this.invalidateHistory(id, dirname(selected.sourcePath))
         await rm(tmp, { force: true }).catch((error: unknown) => {
           this.ctx.logger.warn(`session "${id}": could not remove replacement staging file: ${String(error)}`)
         })
@@ -670,6 +691,40 @@ export class JsonlSessionPersistence extends SessionPersistence {
       try { await lease?.release() }
       finally { this.tracker.releaseClaim(id) }
     }
+  }
+
+  /**
+   * Free a failed operation's in-process claim no matter how the kernel-lock
+   * release fares, keeping the original diagnostic: a release failure joins
+   * it instead of replacing it.
+   * @param id - the claimed session.
+   * @param lease - the kernel lock taken so far, if any.
+   * @param error - the operation's failure.
+   * @param operation - the failed operation, for the joined diagnostic.
+   * @returns the error to throw.
+   */
+  private async rollbackWriteClaim(
+    id: SessionId,
+    lease: SessionWriteLease | undefined,
+    error: unknown,
+    operation: string,
+  ): Promise<Error> {
+    /* v8 ignore next -- typed backends and fs reject with Error */
+    const failure = error instanceof Error ? error : new Error(String(error))
+    let releaseFailure: Error | undefined
+    try {
+      await lease?.release()
+    } catch (raw: unknown) {
+      /* v8 ignore next -- lock releases reject with Error */
+      releaseFailure = raw instanceof Error ? raw : new Error(String(raw))
+    }
+    this.tracker.releaseClaim(id)
+    if (releaseFailure !== undefined) {
+      return /* plain-error: Groups the operation failure with its lock release failure. */ new AggregateError(
+        [failure, releaseFailure], `session "${id}": ${operation} failed and its lock release failed`,
+      )
+    }
+    return failure
   }
 
   /**
@@ -798,7 +853,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
               const current = await readStableJsonlFile(source.selected.sourcePath, signal)
               if (fileRevision(current.identity) !== fileRevision(source.identity)) throw new SessionPersistenceReadScopeChangedError(id)
               stored = await this.decodeStoredLog(
-                source.selected.sourcePath, id, current.bytes, fileRevision(current.identity), signal, false,
+                source.selected.sourcePath, id, current.bytes, current.identity, signal, false,
               )
             }
             await validate()
@@ -868,7 +923,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
       const rows = artifacts.map(({ header, sourceVersion }) => ({ header, sourceVersion }))
       this.indexWrite = this.indexWrite.then(async () => {
         if (scan !== this.indexScan || signal?.aborted) return
-        await this.writeListIndex(rows)
+        const saved = await this.writeListIndex(rows)
+        if (saved && scan === this.indexScan) this.indexValid = true
       })
       await this.indexWrite
     }
@@ -882,8 +938,13 @@ export class JsonlSessionPersistence extends SessionPersistence {
   /** Read the optional JSONL startup index under this backend's configured root. */
   override async readListIndex(signal?: AbortSignal): Promise<SessionPersistenceMetadata[] | undefined> {
     signal?.throwIfAborted()
+    const scan = this.indexScan
+    await this.indexWrite
+    signal?.throwIfAborted()
+    if (!this.indexValid) return undefined
     try {
-      const raw = await readFile(join(this.root, '.session-list-index-v1.json'), { encoding: 'utf8', signal })
+      const raw = await readFile(join(this.root, LIST_INDEX_FILENAME), { encoding: 'utf8', signal })
+      if (scan !== this.indexScan) return undefined
       const data: unknown = JSON.parse(raw)
       if (!isIndexObject(data) || data.version !== 1 || data.root !== this.root
         || data.compression !== this.compression || !Array.isArray(data.rows)) return undefined
@@ -905,19 +966,121 @@ export class JsonlSessionPersistence extends SessionPersistence {
     }
   }
 
-  private async writeListIndex(rows: readonly { header: SessionHeader; sourceVersion: number }[]): Promise<void> {
-    const path = join(this.root, '.session-list-index-v1.json')
+  private async writeListIndex(rows: readonly { header: SessionHeader; sourceVersion: number }[]): Promise<boolean> {
+    const path = join(this.root, LIST_INDEX_FILENAME)
     const staging = path + '.' + randomBytes(12).toString('hex') + '.tmp'
     try {
       await writeFile(staging, JSON.stringify({ version: 1, root: this.root, compression: this.compression, rows }), {
         flag: 'wx', mode: 0o600,
       })
       await rename(staging, path)
+      return true
     } catch (error: unknown) {
       if (!isENOENT(error)) this.ctx.logger.warn('Could not save session list startup index', error)
       await rm(staging, { force: true }).catch((cleanup: unknown) => {
         this.ctx.logger.warn('Could not remove index staging file', cleanup)
       })
+      return false
+    }
+  }
+
+  /**
+   * Report the optional operations this backend supports.
+   * @returns `delete: true`.
+   */
+  capabilities(): SessionPersistenceCapabilities {
+    return { delete: true }
+  }
+
+  /**
+   * Claim the session in this process and take its kernel write lock without
+   * waiting; a session with no stored directory takes only the claim.
+   * @param id - the session to reserve.
+   * @param options - optional cancellation.
+   * @returns the held reservation.
+   * @throws {SessionAlreadyOwnedError} when a writer or another reservation
+   *   holds the session in this process, or another process holds its lock.
+   * @throws {Error} when the selected log names a different session, which a
+   *   case-insensitive filesystem produces for an id the caller mistyped.
+   */
+  reserveDeletion(id: SessionId, options?: SessionPersistenceReserveDeletionOptions): Promise<SessionDeletionReservation> {
+    return this.tracker.reserveDeletion(signal => this.prepareDeletion(id, signal), options?.signal)
+  }
+
+  /** Acquire and validate the reservation within the tracker's cancellable lifetime. */
+  private async prepareDeletion(id: SessionId, signal: AbortSignal): Promise<SessionDeletionReservation> {
+    signal.throwIfAborted()
+    await this.ensureRootEncoding()
+    signal.throwIfAborted()
+    this.tracker.claimWrite(id)
+    let lease: SessionWriteLease | undefined
+    try {
+      const resolved = await this.findLog(id, signal)
+      let dir = resolved === undefined ? undefined : dirname(resolved.currentPath)
+      let storedId: string | undefined
+      if (dir !== undefined) {
+        lease = await this.acquireLease(id, undefined, dir)
+        signal.throwIfAborted()
+        const locked = await this.resolveGenerationInDirectory(dir, signal)
+        if (locked === undefined) {
+          await lease.release()
+          lease = undefined
+          dir = undefined
+        } else {
+          const metadata = await this.readListedHeader(locked, signal)
+          storedId = metadata?.header.id ?? await this.readPhysicalHeaderId(locked.sourcePath, signal)
+        }
+      }
+      // Directory lookup matches case-insensitively on some filesystems, so the
+      // header decides which session this reservation may remove. An unreadable
+      // header stays deletable: removal is the repair path for damaged logs.
+      if (storedId !== undefined && storedId !== id) {
+        throw /* plain-error: Reserving a log that names another session is a caller defect. */ new Error(
+          `session "${id}": deletion refused because the stored log names session "${storedId}"`,
+        )
+      }
+      signal.throwIfAborted()
+      const reservation = new JsonlSessionDeletionReservation(this.deletionOwner, id, dir, lease)
+      this.tracker.adoptDeletion(reservation, id)
+      return reservation
+    } catch (error: unknown) {
+      throw await this.rollbackWriteClaim(id, lease, error, 'deletion reservation')
+    }
+  }
+
+  /** Invalidate the old lifecycle and remove any startup hint that could still show it. */
+  private async invalidateHistory(id: SessionId, dir?: string): Promise<void> {
+    this.coldLogMemo.delete(id)
+    this.migrationPreparations.delete(id)
+    if (dir !== undefined) {
+      this.generationSelections.delete(dir)
+      for (const path of this.generationHeaders.keys()) {
+        if (dirname(path) === dir) this.generationHeaders.delete(path)
+      }
+    }
+    ++this.indexScan
+    this.indexWrite = this.indexWrite.then(async () => {
+      try {
+        await rm(join(this.root, LIST_INDEX_FILENAME), { force: true })
+        this.indexValid = true
+      } catch (error: unknown) {
+        this.indexValid = false
+        this.ctx.logger.warn('Could not invalidate session list startup index', error)
+      }
+    })
+    await this.indexWrite
+  }
+
+  /**
+   * Remove one deletion residue directory. Residue is invisible to every
+   * lookup, so a failed removal is only logged and a later listing retries it.
+   * @param path - the residue directory.
+   */
+  private async removeResidue(path: string): Promise<void> {
+    try {
+      await rm(path, { recursive: true, force: true })
+    } catch (error: unknown) {
+      this.deletionOwner.reportResidue(path, error)
     }
   }
 
@@ -986,7 +1149,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       selected.sourcePath,
       id,
       current.bytes,
-      fileRevision(current.identity),
+      current.identity,
       signal,
     )
   }
@@ -1145,6 +1308,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       recoveredTail: stored.recoveredTail,
       inheritedEventCount: stored.inheritedEventCount,
       revision: fileRevision(identity),
+      incarnation: fileIncarnation(identity),
     }
     this.memoizeStoredLog(id, published)
     return published
@@ -1190,7 +1354,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       return memoized
     }
     const { bytes, identity } = await readStableJsonlFile(path, signal)
-    return this.decodeStoredLog(path, expectedId, bytes, fileRevision(identity), signal)
+    return this.decodeStoredLog(path, expectedId, bytes, identity, signal)
   }
 
   /** Decode and memoize one already-stable current physical snapshot. */
@@ -1198,7 +1362,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     path: string,
     expectedId: SessionId,
     buffer: Buffer,
-    revision: PersistenceRevision,
+    identity: JsonlPhysicalIdentity,
     signal?: AbortSignal,
     memoize = true,
   ): Promise<CurrentStoredLog> {
@@ -1248,7 +1412,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
       status: 'current',
       ...rest,
       ...freezeStoredEvents(events),
-      revision,
+      revision: fileRevision(identity),
+      incarnation: fileIncarnation(identity),
     }
     if (memoize) this.memoizeStoredLog(expectedId, stored)
     return stored
@@ -1528,12 +1693,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
         if (!isENOENT(error)) throw error
         return undefined
       }
-      let metadata: GenerationHeader | undefined
-      try {
-        metadata = await this.readGenerationHeader(selected, undefined, signal, identity)
-      } catch (error: unknown) {
-        if (!(error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError)) throw error
-      }
+      const metadata = await this.readListedHeader(selected, signal, identity)
       return { selected, identity, metadata }
     }, priority))
     const sources: CapturedGeneration[] = []
@@ -1595,14 +1755,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     }
     const headers = await settleLimited(this.listQueue, generations, async (selected) => {
       signal?.throwIfAborted()
-      try {
-        return { selected, metadata: await this.readGenerationHeader(selected, undefined, signal) }
-      } catch (error: unknown) {
-        if (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) {
-          return { selected, metadata: undefined }
-        }
-        throw error
-      }
+      return { selected, metadata: await this.readListedHeader(selected, signal) }
     }, priority)
     const artifacts: Array<GenerationHeader & { path: string; sourceVersion: number }> = []
     const ids = new Set<SessionId>()
@@ -1618,6 +1771,53 @@ export class JsonlSessionPersistence extends SessionPersistence {
     }
     signal?.throwIfAborted()
     return artifacts
+  }
+
+  /** Omit unreadable or unsupported headers while preserving filesystem failures. */
+  private async readListedHeader(
+    selected: ResolvedJsonlGeneration,
+    signal?: AbortSignal,
+    identity?: JsonlPhysicalIdentity,
+  ): Promise<GenerationHeader | undefined> {
+    try {
+      return await this.readGenerationHeader(selected, undefined, signal, identity)
+    } catch (error: unknown) {
+      signal?.throwIfAborted()
+      if (error instanceof SessionFormatUnsupportedError || error instanceof SessionPersistenceCorruptionError) return undefined
+      throw error
+    }
+  }
+
+  /** Check the physical ID even when the catalog cannot restore the header's version. */
+  private async readPhysicalHeaderId(path: string, signal?: AbortSignal): Promise<string | undefined> {
+    let first: string | undefined
+    try {
+      first = await this.readHeaderLine(path, signal)
+    } catch (error: unknown) {
+      signal?.throwIfAborted()
+      if (error instanceof SessionPersistenceCorruptionError) return undefined
+      throw error
+    }
+    if (first === undefined) return undefined
+    try {
+      const value: unknown = JSON.parse(first)
+      return isIndexObject(value) && typeof value.id === 'string' ? value.id : undefined
+    } catch (_invalidHeaderJson) {
+      return undefined
+    }
+  }
+
+  /** Read a single physical header line, treating a disappearing file as absent. */
+  private async readHeaderLine(path: string, signal?: AbortSignal): Promise<string | undefined> {
+    try {
+      return this.compression === 'zstd'
+        ? await this.readFirstZstdLine(path, signal)
+        : await this.readFirstLine(path, signal)
+    } catch (error: unknown) {
+      signal?.throwIfAborted()
+      if (isENOENT(error)) return undefined
+      throw error
+    }
   }
 
   /** Read and translate one selected generation header without inspecting its body. */
@@ -1644,16 +1844,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       return { ...cached.metadata, header: { ...cached.metadata.header } }
     }
     this.generationHeaders.delete(selected.sourcePath)
-    let first: string | undefined
-    try {
-      first = this.compression === 'zstd'
-        ? await this.readFirstZstdLine(selected.sourcePath, signal)
-        : await this.readFirstLine(selected.sourcePath, signal)
-    } catch (error: unknown) {
-      signal?.throwIfAborted()
-      if (isENOENT(error)) return undefined
-      throw error
-    }
+    const first = await this.readHeaderLine(selected.sourcePath, signal)
     signal?.throwIfAborted()
     if (first === undefined) return this.cacheGenerationHeader(selected, revision, undefined, signal)
     let value: unknown
@@ -2182,7 +2373,9 @@ export class JsonlSessionPersistence extends SessionPersistence {
       signal?.throwIfAborted()
       const entries = await readdir(this.root, { withFileTypes: true })
       signal?.throwIfAborted()
-      return entries.filter(e => e.isDirectory()).map(e => join(this.root, e.name))
+      return entries
+        .filter(e => e.isDirectory() && !e.name.startsWith(DURABLE_MKDIR_STAGING_PREFIX))
+        .map(e => join(this.root, e.name))
     } catch (error) {
       // Only an absent root means no sessions; rethrow every other I/O failure.
       if (isENOENT(error)) return []
@@ -2193,12 +2386,26 @@ export class JsonlSessionPersistence extends SessionPersistence {
   /** List session-owned directories and reject the obsolete flat-file layout. */
   private async listSessionDirs(project: string, signal?: AbortSignal): Promise<string[]> {
     signal?.throwIfAborted()
-    const entries = await readdir(project, { withFileTypes: true })
+    let entries: Dirent[]
+    try {
+      entries = await readdir(project, { withFileTypes: true })
+    } catch (error: unknown) {
+      if (isENOENT(error)) return []
+      throw error
+    }
     signal?.throwIfAborted()
     const legacy = entries.find(entry =>
       entry.isFile() && (entry.name.endsWith('.jsonl') || entry.name.endsWith('.jsonl.zstd')))
     if (legacy !== undefined) throw this.legacyLayout(join(project, legacy.name))
-    return entries.filter(entry => entry.isDirectory()).map(entry => join(project, entry.name))
+    const dirs: string[] = []
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const path = join(project, entry.name)
+      // Residue of an interrupted or in-flight deletion is removed, never listed.
+      if (isDeletionResidue(entry.name)) await this.removeResidue(path)
+      else dirs.push(path)
+    }
+    return dirs
   }
 
   /** Reject a root that already belongs to the other physical encoding. */

@@ -25,6 +25,7 @@ import {
 } from '@deepseek-ai/dsh-session-persistence'
 import type {
   SessionAccess,
+  SessionDeletionReservation,
   SessionHandle,
   SessionHandleAppendOptions,
   SessionHandleFlushOptions,
@@ -52,7 +53,10 @@ export interface JsonlHandleStorage {
   /** Resolve the current-generation artifact path, or `undefined` when absent. */
   resolveCurrentLog(id: SessionId, signal?: AbortSignal): Promise<string | undefined>
   /** Read and validate the stored log at `path`, including its established event aliasing state. */
-  readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal): Promise<SessionHandleReadResult>
+  readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal): Promise<SessionHandleReadResult & {
+    readonly meta: SessionHeader
+    readonly incarnation: string
+  }>
   /** Whether the id is still a created-but-unmaterialized session here. */
   hasPendingSession(id: SessionId): boolean
   /** Acquire the session's cross-process write lock in its artifact directory. */
@@ -75,6 +79,10 @@ export interface StorageHandleState {
   inheritedEventCount: SessionLogOffset
   /** The validated stored prefix from a write open, served to reads until the first append. */
   primed?: SessionHandleReadResult | undefined
+  /** The current file this handle follows across appends. */
+  incarnation?: string
+  /** Check that a historical source still belongs to this lifecycle before following its successor. */
+  validateHistoricalSource?: ((signal?: AbortSignal) => Promise<void>) | undefined
 }
 
 /**
@@ -140,8 +148,10 @@ export class JsonlSessionHandle implements SessionHandle {
         if (currentPath === undefined) {
           result = this.readPrimed(primed, offset, length)
         } else {
-          this.state.primed = undefined
+          await this.state.validateHistoricalSource?.(options?.signal)
           result = await this.readCurrent(currentPath, offset, length, options?.signal)
+          this.state.primed = undefined
+          this.state.validateHistoricalSource = undefined
         }
       }
     } else if (this.access === 'write' && !this.state.materialized) {
@@ -173,6 +183,11 @@ export class JsonlSessionHandle implements SessionHandle {
     signal?: AbortSignal,
   ): Promise<SessionHandleReadResult> {
     const source = await this.storage.readStoredLog(path, this.id, signal)
+    if (source.meta.createdAt !== this.header.createdAt
+      || (this.state.incarnation !== undefined && source.incarnation !== this.state.incarnation)) {
+      throw new SessionPersistenceNotFoundError(this.id)
+    }
+    this.state.incarnation = source.incarnation
     if (source.events.length < this.observedLength) {
       throw new Error(`session "${this.id}": stored log shrank below a previously observed prefix (${source.events.length} < ${this.observedLength})`)
     }
@@ -398,6 +413,10 @@ export class JsonlBackendTracker {
   /** `null` marks a claim whose handle is still being constructed. */
   private readonly writers = new Map<SessionId, JsonlSessionHandle | null>()
   private readonly pending = new Map<SessionId, PendingSession>()
+  /** Held deletion reservations; teardown releases what a caller left behind. */
+  private readonly reservations = new Map<SessionId, SessionDeletionReservation>()
+  private readonly reserving = new Set<Promise<SessionDeletionReservation>>()
+  private readonly reservationShutdown = new AbortController()
   private counter = 0
 
   /** @param name - backend label used in in-memory revision tokens and teardown errors. */
@@ -436,12 +455,47 @@ export class JsonlBackendTracker {
   }
 
   /**
-   * Roll a failed write open or unmaterialized creation claim back.
+   * Drop a write claim: roll a failed write open, unmaterialized creation, or deletion reservation back.
    * @param id - the session whose claim is dropped.
    */
   releaseClaim(id: SessionId): void {
     this.writers.delete(id)
     this.pending.delete(id)
+  }
+
+  /**
+   * Own lock acquisition until it adopts a reservation or releases its failed claim.
+   * @param prepare - reservation acquisition following the combined cancellation signal.
+   * @param signal - optional caller cancellation.
+   * @returns the acquired reservation or its acquisition failure after cleanup.
+   */
+  reserveDeletion(
+    prepare: (signal: AbortSignal) => Promise<SessionDeletionReservation>,
+    signal?: AbortSignal,
+  ): Promise<SessionDeletionReservation> {
+    const shutdown = this.reservationShutdown.signal
+    const operation = prepare(signal === undefined ? shutdown : AbortSignal.any([shutdown, signal]))
+    this.reserving.add(operation)
+    const complete = (): void => { this.reserving.delete(operation) }
+    void operation.then(complete, complete)
+    return operation
+  }
+
+  /**
+   * Track a held deletion reservation so teardown can release it.
+   * @param reservation - the reservation the backend just constructed.
+   * @param id - the reserved session.
+   */
+  adoptDeletion(reservation: SessionDeletionReservation, id: SessionId): void {
+    this.reservations.set(id, reservation)
+  }
+
+  /**
+   * Forget a reservation that ended through `delete` or `release`.
+   * @param id - the reserved session.
+   */
+  dropDeletion(id: SessionId): void {
+    this.reservations.delete(id)
   }
 
   /**
@@ -565,18 +619,29 @@ export class JsonlBackendTracker {
   /**
    * Install the backend's live session routing and teardown. Persistence
    * enforces one active write handle per id, so the listeners route published
-   * sessions' events by id; the teardown effect closes every open handle —
-   * close drains the routed buffer — and aggregates failures. This provider
-   * owns no separate storage connection, so closing handles is the complete
+   * sessions' events by id; the teardown effect releases held deletion
+   * reservations, then closes every open handle — close drains the routed
+   * buffer — and aggregates failures. This provider owns no separate storage
+   * connection, so releasing reservations and closing handles is the complete
    * teardown. The returned effect removes listeners before closing handles.
    * @param ctx - the backend's resource-owning context.
    * @returns the disposer to run after persistence consumers finish unloading.
    */
   install(ctx: Context): () => Promise<void> {
-    const { writers, openHandles, name } = this
+    const { writers, openHandles, reservations, reserving, reservationShutdown, name } = this
     return ctx.effect(function* () {
       yield async () => {
+        reservationShutdown.abort()
+        await Promise.allSettled(reserving)
         const errors: unknown[] = []
+        for (const reservation of [...reservations.values()]) {
+          try {
+            await reservation.release()
+          } catch (error: unknown) {
+            errors.push(error)
+          }
+        }
+        reservations.clear()
         for (const handle of [...openHandles]) {
           try {
             await handle.close()

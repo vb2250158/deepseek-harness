@@ -6,5 +6,7 @@ recording: authored
 header:
   class: session-title-stability
   pin: true
+  systemPromptSource: session/office-skills
+  toolSchemasSource: session-title-after-turn
 replay:
   override: true
