@@ -97,5 +97,9 @@ jobs:
       - name: Check current profile resolution
         run: pnpm exec vitest run packages/boot/app-boot/tests/profile-resolution.spec.ts
 
+      # Both Web profiles publish the same helper under the shared compiler lock.
+      - name: Build the Windows helper before parallel Web startup
+        run: pnpm --filter @deepseek-ai/dsh-cua-windows run build:native:x64
+
       - name: Start and stop the current Web profile
         run: pnpm run test:expected apps/cli/tests/profiles/web/tests/web-default-isolation.expected.e2e.ts apps/cli/tests/profiles/web/tests/web-best-effort-startup.expected.e2e.ts
