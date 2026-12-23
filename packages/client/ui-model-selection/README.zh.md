@@ -85,7 +85,9 @@ composer 菜单中的模型名称和推理等级均使用 400（regular）字重
 <details>
 <summary>实现细节——点击展开</summary>
 
-composer 的 `ModelSelect` 与 `/model` 选项构建器共用[提供方排序](src/client/provider-order.ts)，两个搜索框均在每个提供方内使用共享的[文本搜索](../../util/text-search/README.zh.md)。命令通过 [popupSelect API](../ui-commands/README.zh.md#use-this-package) 提供可选分组；两个入口均使用 `MenuGroup`，并在渲染分组变化时重建其吸顶观察器。命令弹窗撑满 composer 浮层，按钮则保留紧凑菜单。
+composer、`/model` 和设置页的模型选择器共用[提供方分组和本地化标签](src/client/provider-order.ts)。composer 和命令在每个提供方内使用[文本搜索](../../util/text-search/README.zh.md)。命令通过 [popupSelect API](../ui-commands/README.zh.md#use-this-package) 提供可选分组；两个入口均使用 `MenuGroup`，并在渲染分组变化时重建其吸顶观察器。命令弹窗撑满 composer 浮层，按钮则保留紧凑菜单。
+
+插件设置通过 `ctx.modelDirectories.catalogState` 订阅可用模型和活跃任务。设置页调用 `pickerGroups()` 获取与 composer 一致的提供方顺序、标签和模型推理能力，其中包括 composer 为对话隐藏的等级。模型页调用 `readCatalog()` 复用同一结果，或等待正在进行的读取。任务声明发生变化时，目录会刷新，所有会话的模型选择保持不变。即使有新请求取代原请求，`refreshCatalog()` 也会等到最新一次读取发布结果或错误后才完成。
 
 composer 与 `/model` 共用 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级 `ModelDirectory`。两个入口都通过 `models.catalog` 加载共享的 Host 模型目录。普通会话通过 `session.selectModel` 提交。本地可继续子会话通过 `subagents.selectModelByUser` 提交，并读取自身的 `modelSelection` 投影。一次性子会话不提供选择入口。目录立即显示提交中的选择。回执含会话日志游标时，目录保留该确认选择，直到投影追上游标。拒绝时恢复最近确认的选择。重连时清除旧连接的待处理提交与回执。目录随会话作用域释放。首次连接或首次挂载普通会话时加载共享目录。转发的 `llm/adapters-updated`、`llm/models-updated`、`settings/document-updated` 和凭据更新事件会刷新目录。
 

@@ -1,6 +1,7 @@
 /** Model Remote catalog projection and account default-model initialization. */
 import { describe, expect, it, vi, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { AuxiliaryModel } from '@deepseek-ai/dsh-auxiliary-model'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
@@ -89,6 +90,50 @@ async function bootConfigured(credentials: object) {
 }
 
 describe('models catalog', () => {
+  it('lists active auxiliary tasks only while the optional service is available', async () => {
+    const { ctx, models } = await boot()
+    try {
+      const provider = 'custom'
+      const model = 'light'
+      const adapter = new CatalogAdapter('Custom', [{ provider, id: model, name: 'Light' }])
+      const reads = vi.spyOn(adapter, 'listModels')
+      ctx.llm.registerAdapter([provider], adapter)
+      expect(await models.catalog()).not.toHaveProperty('auxiliarySlots')
+      const task = { id: 'title', label: 'Title', defaultModel: 'auxiliary', defaultEffort: 'lowest' } as const
+      AuxiliaryModel.bindSlot(ctx, task)
+      const service = ctx.plugin(AuxiliaryModel, { candidates: [{ provider, model }] })
+      await service.await()
+      await ctx.fiber.await()
+      expect(await models.catalog()).toMatchObject({
+        auxiliarySlots: [{ ...task, settingsNs: 'auxiliary-model-title' }],
+        auxiliaryAutomatic: { provider, model },
+      })
+      await service.dispose()
+      expect(await models.catalog()).not.toHaveProperty('auxiliarySlots')
+      expect(reads).toHaveBeenCalledOnce()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('previews the configured order from the same catalog without retrying failed providers', async () => {
+    const { ctx, models } = await boot()
+    try {
+      const target = { provider: 'custom', model: 'light' }
+      await ctx.plugin(AuxiliaryModel, { candidates: [{ provider: 'primary', model: 'first' }, target] })
+      expect((await models.catalog()).auxiliaryAutomatic).toBe('primary')
+      const adapter = new CatalogAdapter('Custom', [{ provider: target.provider, id: target.model, name: 'Light' }])
+      const reads = vi.spyOn(adapter, 'listModels')
+      ctx.llm.registerAdapter([target.provider], adapter)
+      expect((await models.catalog()).auxiliaryAutomatic).toEqual(target)
+      expect(reads).toHaveBeenCalledOnce()
+      ctx.llm.registerAdapter(['primary'], new CatalogAdapter('Primary', new Error('offline')))
+      expect((await models.catalog()).auxiliaryAutomatic).toBeNull()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('groups successful providers and isolates provider failures', async () => {
     const { ctx, models } = await boot()
     ctx.llm.registerAdapter(['deepseek-official'], new CatalogAdapter('DeepSeek', [

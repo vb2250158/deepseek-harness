@@ -258,6 +258,24 @@ describe('ui-model-selection dual entry', () => {
     })
   })
 
+  it('loads and refreshes the shared catalog for plugin task pages without a Session', async () => {
+    const b = await bench('zh', false)
+    expect(b.calls.models).toBe(0)
+    const state = b.ctx.modelDirectories.catalogState
+    await vi.waitFor(() => { expect(state.getSnapshot().status).toBe('ready') })
+    const initial = await b.ctx.modelDirectories.readCatalog()
+    expect(initial.status).toBe('ready')
+    expect(b.calls.models).toBe(1)
+    b.remote.emit('auxiliary-model/changed', [])
+    const changed = await b.ctx.modelDirectories.readCatalog()
+    expect(changed.value).not.toBe(initial.value)
+    expect(changed).toBe(state.getSnapshot())
+    expect(b.calls.models).toBe(2)
+    await b.ctx.modelDirectories.refreshCatalog()
+    expect(state.getSnapshot().value).not.toBe(changed.value)
+    expect(b.calls.models).toBe(3)
+  })
+
   it('registers the /model contribution and the composer model seat', async () => {
     const b = await bench()
     expect(b.contribution().name).toBe('model')
@@ -475,6 +493,9 @@ describe('ui-model-selection dual entry', () => {
       b.mint('s1')
       const options = await b.popup().options(projection('s1'), new AbortController().signal)
       expect(options[0]?.group?.label).toBe(locale === 'zh' ? 'DeepSeek 账号' : 'DeepSeek Account')
+      const groups = b.ctx.modelDirectories.pickerGroups(b.ctx.modelDirectories.catalogState.getSnapshot().value!.groups)
+      expect(groups[0]?.name).toBe(options[0]?.group?.label)
+      expect(groups[0]?.models).toEqual(GROUPS[0]!.models)
     } finally {
       await b.ctx.fiber.dispose()
     }

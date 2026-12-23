@@ -2,6 +2,7 @@
 
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-auxiliary-model'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -14,13 +15,16 @@ import type {
   ModelReasoning,
 } from './types.ts'
 
-/** The catalog without its default: the part a generation caches, not a choice. */
-type ModelGroups = Omit<ModelCatalog, 'default'>
+/** Provider discovery reused within a catalog generation. */
+interface ModelGroups {
+  readonly catalog: Pick<ModelCatalog, 'routableProviders' | 'groups' | 'failures'>
+  readonly listings: ReadonlyMap<string, ModelCatalog['groups'][number]['models'] | null>
+}
 
 /**
  * Build the browser model catalog's provider groups without requiring a Session.
  * @param ctx - Host context carrying the live LLM registry.
- * @returns successful non-empty provider groups and isolated provider failures.
+ * @returns non-empty provider groups, isolated failures, and listings used to preview automatic routes.
  */
 async function buildModelGroups(ctx: Context): Promise<ModelGroups> {
   const providers = ctx.llm.listProviders()
@@ -68,9 +72,14 @@ async function buildModelGroups(ctx: Context): Promise<ModelGroups> {
   const groups = catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
     .filter(group => group.models.length > 0)
   return {
-    routableProviders: groups.map(group => group.id),
-    groups,
-    failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
+    catalog: {
+      routableProviders: groups.map(group => group.id),
+      groups,
+      failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
+    },
+    listings: new Map(catalog.map(item => item.kind === 'group'
+      ? [item.group.id, item.group.models]
+      : [item.failure.id, null])),
   }
 }
 
@@ -137,6 +146,7 @@ export class ModelController extends TypertRemoteService {
       }
       invalidateCatalog()
     }
+    ctx.on('auxiliary-model/changed', () => { this.catalogRead = undefined })
     ctx.on('llm/adapters-updated', invalidateCatalog)
     ctx.on('llm/models-updated', invalidateCatalog)
     ctx.on('settings/document-updated', onSettingsChanged)
@@ -172,7 +182,7 @@ export class ModelController extends TypertRemoteService {
    * Describe every currently routable model, sharing only concurrent reads with the same default.
    * Provider groups are read once per catalog generation: the saved default is
    * attached to each reply, so a switch never re-resolves a provider or model.
-   * @returns provider-grouped models, the deployment default, and isolated provider failures.
+   * @returns the deployment default, provider groups and failures, and active auxiliary model tasks when available.
    */
   @Remote
   catalog(): Promise<ModelCatalog> {
@@ -185,7 +195,17 @@ export class ModelController extends TypertRemoteService {
     // Captured before the build: provider code can invalidate synchronously
     // while reading, and its invalidation must win over this read.
     const generation = this.catalogGeneration
-    const promise = this.groups().then(groups => ({ ...groups, default: { ...selection } }))
+    const promise = this.groups().then(({ catalog, listings }) => {
+      const auxiliary = this.ctx.get('auxiliaryModel')
+      return {
+        ...catalog,
+        default: { ...selection },
+        ...auxiliary === undefined ? {} : {
+          auxiliarySlots: auxiliary.list(),
+          auxiliaryAutomatic: auxiliary.previewAutomatic(listings),
+        },
+      }
+    })
     if (generation === this.catalogGeneration) {
       const entry = { selection, promise }
       this.catalogRead = entry
@@ -213,7 +233,7 @@ export class ModelController extends TypertRemoteService {
       if (this.groupsRead !== entry) return
       const cached = entry.promise
       void cached.then((groups) => {
-        if (this.groupsRead === entry && groups.failures.length > 0) this.groupsRead = undefined
+        if (this.groupsRead === entry && groups.catalog.failures.length > 0) this.groupsRead = undefined
       }, () => {
         if (this.groupsRead === entry) this.groupsRead = undefined
       })
