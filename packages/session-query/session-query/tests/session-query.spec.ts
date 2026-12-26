@@ -9,8 +9,8 @@ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { SessionEvent, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
 import SessionPersistence, {
-  SessionPersistenceCorruptionError,
   SessionFormatUnsupportedError,
+  SessionPersistenceCorruptionError,
   SessionPersistenceNotFoundError,
   type SessionPersistenceRevision,
   SessionReadOnlyError,
@@ -246,13 +246,13 @@ describe('exact Session metadata', () => {
       await expect(ctx.sessionQuery.filterSessions([
         { kind: 'id', values: [brandString<SessionId>('included')] }, { kind: 'availability', values: ['live'] },
       ])).resolves.toEqual([])
-      expect(stat.mock.calls.map(([id]) => id)).toEqual(['included', 'included', 'included', 'included'])
+      expect(stat.mock.calls.map(([id]) => id)).toEqual(['included', 'included', 'included'])
       expect(TestPersistence.listCalls).toBe(0)
       expect(TestPersistence.readCalls).toEqual([])
     } finally { await ctx.fiber.dispose() }
   })
 
-  it('keeps multi-target discovery on one corpus listing without individual stats', async () => {
+  it('point-reads each selected ID once and sorts metadata newest first', async () => {
     TestPersistence.reset([
       { meta: header('older', 1), events: [] },
       { meta: header('newer-b', 3), events: [] },
@@ -267,8 +267,8 @@ describe('exact Session metadata', () => {
         { kind: 'id', values: ['older', 'newer-b', 'newer-a', 'newer-b'].map(id => brandString<SessionId>(id)) },
       ])
       expect(rows.map(row => row.header.id)).toEqual(['newer-a', 'newer-b', 'older'])
-      expect(TestPersistence.listCalls).toBe(1)
-      expect(stat).not.toHaveBeenCalled()
+      expect(TestPersistence.listCalls).toBe(0)
+      expect(stat.mock.calls.map(([id]) => id)).toEqual(['older', 'newer-b', 'newer-a'])
       expect(TestPersistence.readCalls).toEqual([])
     } finally { await ctx.fiber.dispose() }
   })
@@ -408,10 +408,8 @@ describe('exact Session metadata', () => {
         if (id === 'corrupt') throw new SessionPersistenceCorruptionError('invalid metadata', {})
         return { header: header(id), revision: brandString<SessionPersistenceRevision>('metadata'), formatStatus: 'migration-required' }
       })
-      for (const id of ['future', 'corrupt']) {
-        await expect(ctx.sessionQuery.filterSessions([{ kind: 'id', values: [brandString<SessionId>(id)] }])).resolves.toEqual([])
-      }
-      await expect(ctx.sessionQuery.filterSessions([{ kind: 'id', values: [brandString<SessionId>('valid')] }]))
+      const ids = ['future', 'valid', 'corrupt'].map(id => brandString<SessionId>(id))
+      await expect(ctx.sessionQuery.filterSessions([{ kind: 'id', values: ids }]))
         .resolves.toEqual([{ header: header('valid'), live: false, persisted: true, formatStatus: 'migration-required' }])
     } finally { await ctx.fiber.dispose() }
   })
@@ -1223,6 +1221,26 @@ describe('session-query exact reads', () => {
     }
   })
 
+  it('omits unlistable headers from ID filters but reports metadata I/O failures', async () => {
+    TestPersistence.reset()
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    const id = brandString<SessionId>('unlistable')
+    const stat = vi.spyOn(ctx.sessionPersistence, 'stat')
+      .mockRejectedValueOnce(new SessionFormatUnsupportedError('unsupported header'))
+      .mockRejectedValueOnce(new SessionPersistenceCorruptionError('corrupt header', {}))
+      .mockRejectedValueOnce(new Error('metadata unavailable'))
+    try {
+      const filter = () => ctx.sessionQuery.filterSessions([{ kind: 'id', values: [id] }])
+      await expect(filter()).resolves.toEqual([])
+      await expect(filter()).resolves.toEqual([])
+      await expect(filter()).rejects.toThrow(expectCode('SESSION_QUERY_PERSISTENCE_FAILED'))
+    } finally {
+      stat.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('filters sessions symmetrically and owns mutable filter values immediately', async () => {
     const durable = header('durable-filter', 1)
     TestPersistence.reset([{ meta: durable, events: eventLog('durable') }])
@@ -1237,7 +1255,7 @@ describe('session-query exact reads', () => {
     )
     const persistence = await ctx.plugin(TestPersistence)
 
-    const ids = [durable.id]
+    const ids = [durable.id, brandString<SessionId>('missing-filter')]
     const filtered = ctx.sessionQuery.filterSessions([{ kind: 'id', values: ids }])
     ids[0] = live.id
     await expect(filtered).resolves.toEqual([{

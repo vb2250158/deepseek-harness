@@ -34,6 +34,7 @@ function renderSettled(
   pathImages: MarkdownPathImages | undefined,
   omitHtml: boolean,
   inlineContent: MarkdownInlineContent | undefined,
+  textInteractionSource: boolean,
 ): ReactNode[] | undefined {
   let source = text
   let renderText: MarkdownRenderContext['renderText']
@@ -83,6 +84,7 @@ function renderSettled(
     pathImages,
     omitHtml,
     ...(renderText === undefined ? {} : { renderText }),
+    textInteractionSource,
     targets,
     footnoteOrder: [],
     footnoteCounts: new Map(),
@@ -248,14 +250,14 @@ export const MarkdownText = memo(function MarkdownText({
   const children = useMemo(() => {
     if (!streaming) {
       streamRef.current = null
-      return renderSettled(text, labels, fileMentions, pathImages, omitHtml, inlineContent)
+      return renderSettled(text, labels, fileMentions, pathImages, omitHtml, inlineContent, textInteractionSource)
     }
     if (streamRef.current === null || streamLabelsRef.current !== labels || streamRef.current.omitHtml !== omitHtml) {
       streamRef.current = new StreamingRenderer(labels, omitHtml)
       streamLabelsRef.current = labels
     }
     return streamRef.current.render(text)
-  }, [text, streaming, labels, fileMentions, pathImages, omitHtml, inlineContent])
+  }, [text, streaming, labels, fileMentions, pathImages, omitHtml, inlineContent, textInteractionSource])
   if (children === undefined) return inlineContent?.fallback()
   return <div className={clsx(css.markdown, variant !== 'body' && css.compact, variant === 'bubble' && css.messageTypography)}
     data-text-interaction-source={textInteractionSource ? '' : undefined}

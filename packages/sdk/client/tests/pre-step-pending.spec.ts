@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, MessageId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -23,7 +23,7 @@ it('ends the failed run at its first idle while projecting pending work as a sep
     await mountAgentLoopTestDependencies(ctx)
     await mountAgentLoopTestHarness(ctx)
     ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await ctx.agentLoop.create(SessionId('sdk-pre-step-pending'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('sdk-pre-step-pending'), { provider: 'mock', model: 'mock' })
     let failed = false
     ctx.on('agent/pre-step', async ({ messages }) => {
       if (!failed) { failed = true; throw new Error('prompt hook broke') }

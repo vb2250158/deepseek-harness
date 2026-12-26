@@ -58,7 +58,7 @@ async function harness(rows: readonly Row[], summaryMs = 8, workSliceMs = 8) {
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(RemoteAccessService)
   ctx.provide('attachments', { imageLimits: TEST_IMAGE_LIMITS } as never)
-  const list = new ApiSessionList(ctx, workSliceMs, pagePolicy.listPageSize)
+  const list = new ApiSessionList(ctx, workSliceMs, pagePolicy.listPageSize, 100)
   await list.initialize()
   const clock = { now: 0 }
   const prepared = new Map<string, Session>()

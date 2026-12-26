@@ -33,7 +33,7 @@ The loop ignores the legacy `agents` setting. Omitting it or supplying an empty 
 
 ### Create or resume agents
 
-Use `ctx.agents.create()` to start a fresh Session with a generated ID or pass `sessionId` to choose one. Pass writable data for a new, imported or forked Session to `ctx.agents.createFromData(data)`. Reopen a stored Session with `ctx.agents.resume({ resumeSessionId })`. Each returns an `AgentHandle` whose `dispose()` tears down that exact Agent. The convenience method `ctx.agentLoop.create(id, options?, meta?)` returns the Agent directly.
+Use `ctx.agents.create()` to start a fresh Session with a generated ID or pass `sessionId` to choose one. Pass writable data for a new, imported or forked Session to `ctx.agents.createFromData(data)`. Reopen a stored Session with `ctx.agents.resume({ resumeSessionId })`. Each returns an `AgentHandle`. Use `handle.agent` to access the Agent and `await handle.dispose()` to tear it down.
 
 `modelResolutionVersion: 1` exposes `agent/resolve-model` before conditional tools and prompt assembly. Its waterfall receives the captured `sourceSelection` and fixes the effective selection for the step and its retries. Routing plugins preserve user choices through `agent.model.select()` and log every model-visible routing notice in the Session. Cancellation or rejection prevents preparation and dispatch.
 

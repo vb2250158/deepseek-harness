@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
@@ -39,7 +39,7 @@ it('shares one effective route with tools, assembly and the header, then restore
       destination = 'second-target'
       return assemble(input)
     })
-    const agent = await ctx.agentLoop.create(SessionId('step-model-route'), { provider: 'source', model: 'original' })
+    const agent = await createTestAgent(ctx, SessionId('step-model-route'), { provider: 'source', model: 'original' })
     const headers: { provider: string; model: string }[] = []
     for (const text of ['one', 'two', 'three']) {
       if (text === 'three') enabled = false
@@ -79,7 +79,7 @@ it('retains the captured route through a retry after the routing rule changes', 
       expect(reason.failure.code).toBe('RETRY')
       return { kind: 'retry' }
     })
-    const agent = await ctx.agentLoop.create(SessionId('step-model-route-retry'), { provider: 'source', model: 'original' })
+    const agent = await createTestAgent(ctx, SessionId('step-model-route-retry'), { provider: 'source', model: 'original' })
     await prompt(agent, 'go')
     expect(adapter.requests).toHaveLength(2)
     expect(resolve).toHaveBeenCalledTimes(1)
@@ -100,7 +100,7 @@ it('contains routing failure before tools, assembly, user admission or model dis
     const errors: unknown[] = []
     ctx.on('agent/error', ({ error }) => { errors.push(error) })
     ctx.on('agent/resolve-model', async (_payload, next) => { await next(); throw new Error('route denied') })
-    const agent = await ctx.agentLoop.create(SessionId('step-model-route-failed'), { provider: 'source', model: 'original' })
+    const agent = await createTestAgent(ctx, SessionId('step-model-route-failed'), { provider: 'source', model: 'original' })
     await prompt(agent, 'not admitted')
     expect(errors).toHaveLength(1)
     expect(errors[0]).toMatchObject({ message: 'route denied' })
@@ -123,7 +123,7 @@ it('does not use a route resolved after its turn was cancelled', async () => {
     const started = Promise.withResolvers<true>()
     const tools = vi.spyOn(ctx.tools, 'getAll')
     ctx.on('agent/resolve-model', async (_payload, next) => { await next(); started.resolve(true); return route.promise })
-    const agent = await ctx.agentLoop.create(SessionId('step-model-route-cancelled'), { provider: 'source', model: 'original' })
+    const agent = await createTestAgent(ctx, SessionId('step-model-route-cancelled'), { provider: 'source', model: 'original' })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'cancelled' }], source: { kind: 'user' } }))
     await started.promise
     agent.cancel({ kind: 'user' })

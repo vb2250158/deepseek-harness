@@ -115,7 +115,7 @@ function fakeSessions(ctx: Context): {
     refresh: () => Promise.reject(new Error('unused fake Sessions operation')),
     loadMore: () => Promise.reject(new Error('unused fake Sessions operation')),
     ensureListed: () => Promise.reject(new Error('unused fake Sessions operation')),
-    search: () => Promise.reject(new Error('unused fake Sessions operation')),
+    searchStream: () => { throw new Error('unused fake Sessions operation') },
     fork: () => Promise.reject(new Error('unused fake Sessions operation')),
     scope: id => id === SESSION_ID ? binding.ctx : undefined,
     scopeOf: candidate => candidate === binding.ctx ? SESSION_ID : undefined,

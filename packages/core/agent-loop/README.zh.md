@@ -33,7 +33,7 @@ kind: "package-reference"
 
 ### 创建或恢复 agent
 
-用 `ctx.agents.create()` 新建 Session，由注册表生成 ID，也可以用 `sessionId` 指定 ID。用 `ctx.agents.createFromData(data)` 接管新建、导入或 fork 得到的可写数据。要恢复已存储的 Session，调用 `ctx.agents.resume({ resumeSessionId })`。三者均返回 `AgentHandle`，其 `dispose()`（资源释放）负责拆除对应的 Agent。便捷方法 `ctx.agentLoop.create(id, options?, meta?)` 直接返回 Agent。
+用 `ctx.agents.create()` 新建 Session，由注册表生成 ID，也可以用 `sessionId` 指定 ID。用 `ctx.agents.createFromData(data)` 接管新建、导入或 fork 得到的可写数据。要恢复已存储的 Session，调用 `ctx.agents.resume({ resumeSessionId })`。三者均返回 `AgentHandle`。通过 `handle.agent` 访问 Agent，用 `await handle.dispose()` 拆除该 Agent 并释放资源。
 
 `modelResolutionVersion: 1` 在条件工具和提示词装配前提供 `agent/resolve-model`。该瀑布事件接收捕获的 `sourceSelection`，返回的有效选择固定用于当前步骤及其重试。路由插件通过 `agent.model.select()` 保留用户选择，并将模型可见的路由通知记入 Session。取消或拒绝会阻止准备和分发。
 

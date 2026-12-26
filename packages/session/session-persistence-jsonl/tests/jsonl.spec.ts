@@ -359,16 +359,18 @@ afterEach(async () => {
 
 runPersistenceContract('jsonl-none', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-jsonl-'))
-  const instance = async (): Promise<{ persistence: SessionPersistence; dispose: () => Promise<void> }> => {
+  const instance = async (): Promise<{ context: Context; persistence: SessionPersistence; dispose: () => Promise<void> }> => {
     const ctx = new Context()
     const fiber = await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
     return {
+      context: ctx,
       persistence: ctx.sessionPersistence,
       dispose: async () => { await fiber.dispose() },
     }
   }
   const primary = await instance()
   return {
+    context: primary.context,
     persistence: primary.persistence,
     dispose: async () => {
       await primary.dispose()
@@ -1589,6 +1591,8 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
   it('replaces one Session history under the same ID after its writer releases ownership', async () => {
     const store = ctx.sessionPersistence
     const header = meta('clear-history', root)
+    const batches: (readonly SessionId[])[] = []
+    ctx.on('session-persistence/flush', (ids) => { batches.push(ids) })
     await ctx.plugin(MemorySessionDataService)
     const nextHeader = { ...header, createdAt: header.createdAt + 1 }
     const result = await createUnpublishedSession(ctx, { id: header.id, header: nextHeader })
@@ -1600,11 +1604,15 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     expect(build).not.toHaveBeenCalled()
     await writer.close()
     const previous = await store.stat(header.id)
+    store.drainFlushed()
+    expect(batches.splice(0)).toEqual([[header.id]])
     await expect(store.clearHistory!(header.id, () => { throw new Error('replacement refused') })).rejects.toThrow('replacement refused')
     const invalid = await createUnpublishedSession(ctx, { id: header.id, header: nextHeader })
     invalid.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     await expect(store.clearHistory!(header.id, () => invalid)).rejects.toThrow('turn/end does not match the open turn')
     expect((await store.stat(header.id))?.revision).toBe(previous?.revision)
+    store.drainFlushed()
+    expect(batches).toEqual([])
     await store.listMetadata({ saveListIndex: true })
     expect((await store.readListIndex?.())?.[0]?.header.createdAt).toBe(header.createdAt)
     await using previousReader = await store.open(header.id, 'read')
@@ -1613,6 +1621,8 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
       await expect(store.clearHistory!(header.id, build)).rejects.toThrow('active write handle')
       await reservation.release()
       await store.clearHistory!(header.id, build)
+      store.drainFlushed()
+      expect(batches).toEqual([[header.id]])
       expect(await store.readListIndex?.()).toBeUndefined()
       await expect(previousReader.read()).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
       await expect(scope.read(header.id)).rejects.toBeInstanceOf(SessionPersistenceReadScopeChangedError)

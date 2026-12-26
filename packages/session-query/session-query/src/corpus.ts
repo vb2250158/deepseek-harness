@@ -56,7 +56,7 @@ export class SessionCorpus {
   }
 
   /**
-   * List the complete logical corpus with live precedence and cloned headers.
+   * List the complete logical corpus, with live precedence and cloned headers.
    * @param signal - optional cancellation for persistence listing.
    * @param options - request a restart index after authoritative metadata discovery.
    * @returns records in deterministic newest-first order.
@@ -105,14 +105,28 @@ export class SessionCorpus {
   }
 
   /**
-   * Read one exact metadata target without listing the logical corpus or opening event logs.
-   * @param sessionId - logical identity to observe.
-   * @param signal - cancellation forwarded to the persistence metadata read.
-   * @returns a cloned live-preferred record, or undefined when no readable target exists.
+   * Read only the selected session metadata, without listing the logical corpus or opening event logs.
+   * @param ids - exact logical identities to observe.
+   * @param signal - cancellation forwarded to the persistence metadata reads.
+   * @returns cloned live-preferred records in deterministic newest-first order.
    */
-  async readSessionRecord(sessionId: SessionId, signal?: AbortSignal): Promise<SessionRecord | undefined> {
+  async listSessionRecords(ids: ReadonlySet<SessionId>, signal?: AbortSignal): Promise<SessionRecord[]> {
     signal?.throwIfAborted()
     const persistence = this._persistence
+    const records: SessionRecord[] = []
+    for (const id of ids) {
+      const record = await this.readSessionRecord(id, persistence, signal)
+      if (record !== undefined) records.push(record)
+    }
+    return records.sort(compareSessionRecords)
+  }
+
+  private async readSessionRecord(
+    sessionId: SessionId,
+    persistence: SessionPersistence | undefined,
+    signal?: AbortSignal,
+  ): Promise<SessionRecord | undefined> {
+    signal?.throwIfAborted()
     let persisted: SessionPersistenceMetadata | undefined
     if (persistence !== undefined) {
       try {
@@ -335,7 +349,7 @@ async function listPersistedMetadata(
   } catch (error: unknown) {
     if (signal?.aborted) signal.throwIfAborted()
     throw new SessionQueryError(
-      `session persistence listing failed: ${errorMessage(error)}`,
+      `session persistence metadata read failed: ${errorMessage(error)}`,
       'SESSION_QUERY_PERSISTENCE_FAILED',
       { cause: error },
     )

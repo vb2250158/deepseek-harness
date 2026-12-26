@@ -1,8 +1,8 @@
 import { Fragment, memo, useCallback, useMemo } from 'react'
-import { fileMediaUrl } from '@deepseek-ai/dsh-util-workspace-path'
+import { fileMediaUrl, isAbsoluteWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ReactNode } from 'react'
-import { JsonBlock, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { JsonBlock, MarkdownText, useMarkdownDelegate } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MarkdownFileMentions, MarkdownPathImages } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ChatNodeOwnerProps, ChatViewSlotProps, UseDisclosure, UsePresentation, UseGroupAction } from '../contract/slots.ts'
 import type { AssistantBlock } from '../contract/snapshot.ts'
@@ -11,9 +11,6 @@ import { ReasoningRow } from './ReasoningRow.tsx'
 import css from './AssistantMarkdown.module.css'
 
 /**
- * Standalone fallback for image destinations (query/fragment suffixes are ignored).
- * Chat fileImages resolves decoded file references against cwd; pathImages also
- * serves this component outside that provider and accepts legacy image URL suffixes.
  * Resolve an authored absolute image path against the document's file API.
  * @param base - canonical `document.baseURI` at render time.
  * @param value - authored Markdown destination; URL escapes are decoded once.
@@ -21,10 +18,15 @@ import css from './AssistantMarkdown.module.css'
  * protocols and non-local paths.
  */
 export function localPathMediaUrl(base: string, value: string): string | undefined {
+  const path = absoluteImagePath(value)
+  return path === undefined ? undefined : fileMediaUrl(base, path)
+}
+
+function absoluteImagePath(value: string): string | undefined {
   let path: string
   try { path = decodeURIComponent(value.split(/[?#]/u)[0] ?? '') }
   catch { return undefined } // Malformed URL escapes cannot identify a file.
-  return fileMediaUrl(base, path)
+  return isAbsoluteWorkspacePath(path) ? path : undefined
 }
 
 export interface AssistantMarkdownProps extends
@@ -62,10 +64,16 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   // Stable per locale revision (t identity changes on switch): a fresh object
   // per render would rebuild MarkdownText's component table every chunk.
   const labels = useMemo(() => markdownLabels(t), [t])
-  // MarkdownText memoizes its vocabulary; keep its identity stable across renders.
-  const pathImages = useMemo<MarkdownPathImages>(() => {
-    return { resolve: value => localPathMediaUrl(document.baseURI, value) }
-  }, [])
+  const { fileImages } = useMarkdownDelegate()
+  // Streaming images and authored paths with legacy suffixes use this absolute-path fallback.
+  // In Chat the same delegate owns the fallback and the settled file reference.
+  const pathImages = useMemo<MarkdownPathImages>(() => ({
+    resolve: (value) => {
+      if (fileImages === undefined) return localPathMediaUrl(document.baseURI, value)
+      const path = absoluteImagePath(value)
+      return path === undefined ? undefined : fileImages.resolve(path)
+    },
+  }), [fileImages])
   const truncatedLabel = useCallback((total: number) => t('json.truncated', { total }), [t])
   const last = blocks.length - 1
   // Tool-call heads render as tool rows in the chat view's grouping pass, so

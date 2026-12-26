@@ -228,7 +228,7 @@ export abstract class SessionQueryEngine extends Service {
   }
 
   /**
-   * Filter the complete logical corpus with provider-independent predicates.
+   * Filter the logical corpus, reading only the specified session headers when an ID filter is present.
    * @param filters - ANDed session metadata and availability clauses.
    * @param signal - optional cancellation for persistence listing.
    * @returns matching cloned records in deterministic newest-first order.
@@ -320,24 +320,21 @@ export abstract class SessionQueryEngine extends Service {
     signal?: AbortSignal,
   ): Promise<SessionRecord[]> {
     signal?.throwIfAborted()
-    let target: SessionId | undefined
+    let ids: Set<SessionId> | undefined
     for (const filter of filters) {
       if (filter.kind !== 'id') continue
-      const ids = new Set(filter.values)
-      if (ids.size === 0) return []
-      if (ids.size === 1) {
+      const matchingIds = new Set(filter.values)
+      if (ids === undefined) ids = matchingIds
+      else {
         for (const id of ids) {
-          if (target !== undefined && target !== id) return []
-          target = id
+          if (!matchingIds.has(id)) ids.delete(id)
         }
       }
+      if (ids.size === 0) return []
     }
-    let records: SessionRecord[]
-    if (target === undefined) records = await this._corpus.listSessions(signal)
-    else {
-      const record = await this._corpus.readSessionRecord(target, signal)
-      records = record === undefined ? [] : [record]
-    }
+    const records = ids === undefined
+      ? await this._corpus.listSessions(signal)
+      : await this._corpus.listSessionRecords(ids, signal)
     return filterSessionResults(records, filters)
   }
 

@@ -42,8 +42,7 @@ UserRowBodyProps): ReactNode {
   return (
     <div className={css.userRow}
       data-pending-steering={pending || undefined}
-      data-submission-echo={submission === undefined ? undefined : true}
-      data-chat-steering-batch={node?.kind === 'steering' && node.data.batchStart === true ? 'start' : undefined}>
+      data-submission-echo={submission === undefined ? undefined : true}>
       {node?.kind === 'user'
         ? renderSlotChain('conversation.chat.user.before', { source: node.data.source, kind: node.kind }, { fallback: null })
         : null}
