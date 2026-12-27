@@ -1515,7 +1515,7 @@ export function WorkspaceBrowser({
           itself is wide-only. */}
       <div
         ref={wide ? bindScrollerRef : undefined}
-        className={css.listArea}
+        className={clsx(css.listArea, collapsed && css.collapsing)}
         data-sidebar-list-area=""
         data-dsh-session-list
       >

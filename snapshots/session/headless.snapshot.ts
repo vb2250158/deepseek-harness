@@ -1464,7 +1464,10 @@ describe('headless recorded-session snapshots', () => {
     const names = orderHeaderOwners(scenarios).map(scenario => scenario.name)
     expect(names.indexOf('text-turn')).toBeLessThan(names.indexOf('agent-instructions-budget'))
     expect(names.indexOf('cordis-inspect-jsdoc')).toBeLessThan(names.indexOf('advanced-toolchain-runtime'))
-    expect(names.indexOf('ptc-persistent')).toBeLessThan(names.indexOf('ptc-reset'))
+    const ptcOwner = names.indexOf('ptc-turn-scoped')
+    expect(ptcOwner).toBeGreaterThanOrEqual(0)
+    expect(ptcOwner).toBeLessThan(names.indexOf('ptc-persistent-scoped'))
+    expect(ptcOwner).toBeLessThan(names.indexOf('ptc-reset'))
   })
 
   // Record and refresh both write shared sidecars, including non-pin owners.
@@ -1622,7 +1625,9 @@ describe('headless recorded-session snapshots', () => {
                 expect(output('call_exit')).toContain('exited (7, signal null)')
                 expect(output('call_recover')).toContain('"missing": true')
               } else {
-                expect(output('call_wait')).toContain('sandbox mode changed')
+                expect(output('call_wait')).toContain(
+                  'code run failed (abort): execution canceled; retained variables were cleared',
+                )
                 expect(output('call_check')).toContain('"denied":true')
               }
             }

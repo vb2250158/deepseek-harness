@@ -125,7 +125,7 @@ it.each(['QUOTA', 'PI_AI_ERROR', 'UNKNOWN'] as const)('only continues an eligibl
     await handle.dispose()
   } finally { await ctx.fiber.dispose() }
 })
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'tool-bash': { kind: 'tool-bash' } & ContextFormed
   }

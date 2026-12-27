@@ -6,5 +6,5 @@ recording: authored
 header:
   class: ptc-timeout-fallback
   pin: true
-  systemPromptSource: ptc-persistent-scoped
+  systemPromptSource: ptc-turn-scoped
 permission: workspace-write
