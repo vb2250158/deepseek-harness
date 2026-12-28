@@ -1019,8 +1019,11 @@ it.each([
   }
 })
 
-it.each(['agent', 'provider', 'context'] as const)('awaits native release when the %s is disposed after a completed turn', async (owner) => {
-  const f = await setup([holdProgram], 'macos', undefined, true, true)
+it.each([
+  ['agent', 'macos'], ['provider', 'macos'], ['context', 'macos'], ['agent', 'windows'],
+] as const)('records confirmed release without starting a turn when the %s is disposed on %s', async (owner, platform) => {
+  const program = platform === 'windows' ? holdWindowProgram : holdProgram
+  const f = await setup([program], platform, undefined, true, true)
   await f.run()
   expect(f.native.held).toHaveLength(1)
   const release = f.native.controlNext('releaseHeldInputs')
@@ -1033,6 +1036,12 @@ it.each(['agent', 'provider', 'context'] as const)('awaits native release when t
   await closing
   expect(f.native.held).toEqual([])
   expect(f.native.state.closedChannels).toBe(1)
+  const events = await f.agent.session.readEvents()
+  expect(events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+  expect(events.slice(-2)).toMatchObject([
+    { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+    { type: 'agent/inbox/spliced', data: { target: 'next-step', inserted: [{ source: { kind: 'cua-inputs-released' } }] } },
+  ])
 })
 
 it('leaves providers without held-input state support on their existing protocol', async () => {
@@ -1206,8 +1215,8 @@ it('reports notice-write failure without treating confirmed native release as un
   const f = await setup([holdProgram + '; throw Error("failed program")'], 'macos', undefined, true, true)
   const errors: unknown[] = []
   f.ctx.on('agent/error', (event) => { errors.push(event.error) })
-  const inject = vi.spyOn(f.agent, 'inject').mockImplementationOnce(() => { throw new Error('Notice write failed') })
-  onTestFinished(() => { inject.mockRestore() })
+  const append = vi.spyOn(f.agent.inbox, 'append').mockImplementationOnce(() => { throw new Error('Notice write failed') })
+  onTestFinished(() => { append.mockRestore() })
   await f.run()
   expect(errors).toEqual([expect.objectContaining({ code: 'INPUT_NOTICE_FAILED' })])
   expect(f.native.held).toEqual([])

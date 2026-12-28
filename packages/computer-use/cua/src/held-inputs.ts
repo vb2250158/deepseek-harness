@@ -113,7 +113,8 @@ export class CuaHeldInputs {
           if (message.source.kind === 'cua-held-inputs') agent.inbox.remove(message.id)
         }
         if (inputs.length === 0) return
-        agent.inject(createUserMessage({
+        // Agent teardown stops new sends before the scope releases its inputs. Record the notice without waking the Agent.
+        agent.inbox.append('next-step', createUserMessage({
           content: [{ type: 'text', text: renderInputs(inputs, 'released') }],
           source: { kind: 'cua-inputs-released', form: 'notice', summary: 'CUA inputs released' },
         }))
@@ -129,6 +130,7 @@ export class CuaHeldInputs {
 
   /**
    * Stop owned dispatch and release held input with an independent bounded native request.
+   * Confirmed turn-owned releases queue a notice without starting a turn, including during Agent disposal.
    * @param agent - Agent whose input must be released.
    * @returns Completion after native acknowledgement, or rejection if cleanup is unconfirmed.
    */
