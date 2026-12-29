@@ -28,10 +28,31 @@ export type ToolRowState = 'preparing' | 'running' | 'ok' | 'error' | 'stopped'
  */
 export type ToolRowInterrupted = 'outcome-unknown' | 'not-started'
 
+/**
+ * Why Auto mode kept a call from running: the reviewer rejected it
+ * (`denied`), rejected a sibling call of the same response (`stopped`), the
+ * user rejected it after the review could not run (`user-rejected`), or the
+ * review could not run while nobody could be asked (`failed`).
+ */
+export type AutoReviewBlockKind = 'denied' | 'stopped' | 'user-rejected' | 'failed'
+
 /** Locale-neutral structured fact consumed only by the user-facing Tool row. */
 export interface AutoReviewDenial {
-  /** Raw persisted reviewer reason; display normalization happens at render time. */
+  kind: AutoReviewBlockKind
+  /**
+   * Raw persisted reason: the call's rationale (`denied`), the rejected
+   * siblings' rationales (`stopped`), or the English failure cause; display
+   * normalization happens at render time.
+   */
   reason: string | null
+}
+
+/** Persisted Auto mode result identity (`name`, `code`) per block kind. */
+const AUTO_REVIEW_BLOCKS: Record<AutoReviewBlockKind, { readonly name: string; readonly code: string }> = {
+  denied: { name: 'AutoReviewDeniedError', code: 'AUTO_REVIEW_DENIED' },
+  stopped: { name: 'AutoReviewStoppedError', code: 'AUTO_REVIEW_STOPPED' },
+  'user-rejected': { name: 'AutoReviewUserRejectedError', code: 'AUTO_REVIEW_USER_REJECTED' },
+  failed: { name: 'AutoReviewFailedError', code: 'AUTO_REVIEW_FAILED' },
 }
 
 type ToolTitleKey = Extract<LocaleKeysOf<'conversation'>, `tool.title.${string}` | 'ask.rowTitle' | 'todo.rowTitle'>
@@ -202,7 +223,7 @@ export interface ToolRowModel {
    * which would restate {@link output} in place of the call's target.
    */
   interrupted: ToolRowInterrupted | null
-  /** Structured Auto-review denial identity; null for every ordinary result. */
+  /** Structured identity of a call Auto mode kept from running; null for every ordinary result. */
   autoReviewDenial: AutoReviewDenial | null
   state: ToolRowState
 }
@@ -225,10 +246,13 @@ function deriveInterrupted(block: ToolCallBlock): ToolRowInterrupted | null {
 function deriveAutoReviewDenial(block: ToolCallBlock): AutoReviewDenial | null {
   if (!('kind' in block) || !block.isError) return null
   const error = block.error
-  if (error?.name !== 'AutoReviewDeniedError' || error.code !== 'AUTO_REVIEW_DENIED') return null
+  if (error === undefined) return null
+  const kind = (Object.keys(AUTO_REVIEW_BLOCKS) as AutoReviewBlockKind[])
+    .find(candidate => AUTO_REVIEW_BLOCKS[candidate].name === error.name && AUTO_REVIEW_BLOCKS[candidate].code === error.code)
+  if (kind === undefined) return null
   // A durable record reaches this renderer without a type check on `reason`, so
   // a non-string value degrades to the no-reason copy exactly as a missing one.
-  return { reason: typeof error.reason === 'string' ? error.reason : null }
+  return { kind, reason: typeof error.reason === 'string' ? error.reason : null }
 }
 
 /**

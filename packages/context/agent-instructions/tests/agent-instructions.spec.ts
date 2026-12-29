@@ -27,7 +27,7 @@ import type {
   FsInfo,
   FsPathInfo,
   FsTarget,
-  FsWriteIntent,
+  FsWriteOptions,
   FsWriteOutcome,
 } from '@deepseek-ai/dsh-fs'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -263,7 +263,7 @@ class RecordingFileSystem extends FileSystem {
     return []
   }
 
-  override async writeText(_target: FsTarget, _content: string, _expected?: FsWriteIntent): Promise<FsWriteOutcome> {
+  override async writeText(_target: FsTarget, _content: string, _options: FsWriteOptions): Promise<FsWriteOutcome> {
     return { operation: 'update', version: brandString<FsVersion>('unused'), before: '', after: _content }
   }
 
@@ -292,31 +292,31 @@ class BlockingReadFileSystem extends RecordingFileSystem {
 
 const ownedInstructionContexts = new WeakSet<Context>()
 
-async function mountAgentInstructionsPlugin(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['plugin']>>> {
+async function mountAgentInstructionsPlugin(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['use']>>> {
   if (!ownedInstructionContexts.has(ctx)) {
     ownedInstructionContexts.add(ctx)
     onTestFinished(async () => { await ctx.fiber.dispose() })
   }
   if (ctx.get('workingDirectory') === undefined) provideWorkingDirectoryFixture(ctx)
-  if (ctx.get('sessionData') === undefined) await ctx.plugin(PersistedSessionDataService)
-  if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
-  if (ctx.get('agents') === undefined) await ctx.plugin(AgentRegistry)
-  return ctx.plugin(AgentInstructions, config)
+  if (ctx.get('sessionData') === undefined) await ctx.use(PersistedSessionDataService)
+  if (ctx.get('sessionProjections') === undefined) await ctx.use(SessionProjectionRegistry)
+  if (ctx.get('agents') === undefined) await ctx.use(AgentRegistry)
+  return ctx.use(AgentInstructions, config)
 }
 
-async function mountAgentInstructions(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['plugin']>>> {
-  await ctx.plugin(LocalFileSystem, { cwd: '/' })
+async function mountAgentInstructions(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['use']>>> {
+  await ctx.use(LocalFileSystem, { cwd: '/' })
   return mountAgentInstructionsPlugin(ctx, config)
 }
 
-async function mountFileToolsAndAgentInstructions(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['plugin']>>> {
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(LocalFileSystem, { cwd: '/' })
-  await ctx.plugin(ToolFs)
+async function mountFileToolsAndAgentInstructions(ctx: Context, config: AgentInstructionsConfig): Promise<Awaited<ReturnType<Context['use']>>> {
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(LocalFileSystem, { cwd: '/' })
+  await ctx.use(ToolFs)
   return mountAgentInstructionsPlugin(ctx, config)
 }
 
@@ -2004,7 +2004,7 @@ describe('workspace context request injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
@@ -2516,7 +2516,7 @@ describe('workspace context request injection', () => {
       expect(stale?.source).toMatchObject({ kind: 'agent-instructions', baseline: true })
 
       await originalCtx.fiber.dispose()
-      if (provideFs) await resumedCtx.plugin(LocalFileSystem, { cwd: '/' })
+      if (provideFs) await resumedCtx.use(LocalFileSystem, { cwd: '/' })
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(resumedCtx, { maxBytes })
       const resumed = await stubAgent(root, original.session.snapshotEvents())
@@ -2790,7 +2790,7 @@ describe('workspace context request injection', () => {
       const agents = await tempRepo()
       const ctx = new Context()
       try {
-        await ctx.plugin(RecordingFileSystem)
+        await ctx.use(RecordingFileSystem)
         const fs = ctx.fs as RecordingFileSystem
         const harnessPath = join(home, USER_GLOBAL_FILE)
         const sharedPath = join(agents, USER_GLOBAL_FILE)
@@ -2865,7 +2865,7 @@ describe('workspace context request injection', () => {
     const agents = await tempRepo()
     const ctx = new Context()
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       const homePath = join(root, 'AGENTS.md')
       const sharedPath = join(agents, 'AGENTS.md')
@@ -2924,7 +2924,7 @@ describe('workspace context request injection', () => {
     const agents = await tempRepo()
     const ctx = new Context()
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       const harnessPath = join(home, USER_GLOBAL_FILE)
       const sharedPath = join(agents, USER_GLOBAL_FILE)
@@ -3057,7 +3057,7 @@ describe('workspace context request injection', () => {
       const agents = await tempRepo()
       const ctx = new Context()
       try {
-        await ctx.plugin(RecordingFileSystem)
+        await ctx.use(RecordingFileSystem)
         const fs = ctx.fs as RecordingFileSystem
         const harnessPath = join(home, USER_GLOBAL_FILE)
         const sharedPath = join(agents, USER_GLOBAL_FILE)
@@ -3292,7 +3292,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'repo rule')
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(LocalFileSystem, { cwd: '/' })
+      await ctx.use(LocalFileSystem, { cwd: '/' })
       pinHarnessHome(home)
       const fiber = await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -3650,7 +3650,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'node fs rule')
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'ctx.fs rule' })
@@ -3676,7 +3676,7 @@ describe('workspace context request injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'provider-only rule' })
@@ -3703,7 +3703,7 @@ describe('workspace context request injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.missingOnResolve.add(join(cwd, '.git'))
       fs.entries.set(join(root, '.git'), { type: 'directory' })
@@ -3729,7 +3729,7 @@ describe('workspace context request injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'optional capability signal' })
@@ -3751,7 +3751,7 @@ describe('workspace context request injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'far too large' })
@@ -3777,7 +3777,7 @@ describe('workspace context request injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       const instructionPath = join(root, 'AGENTS.md')
       fs.entries.set(join(root, '.git'), { type: 'directory' })
@@ -3805,7 +3805,7 @@ describe('workspace context request injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(BlockingReadFileSystem)
+      await ctx.use(BlockingReadFileSystem)
       const fs = ctx.fs as BlockingReadFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'blocked' })
@@ -3841,7 +3841,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'CLAUDE.md'), 'node claude rule')
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(home, 'AGENTS.md'), { type: 'file', content: 'ctx global rule' })
@@ -3871,7 +3871,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'node fs rule')
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'directory' })
@@ -3897,7 +3897,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'node fs rule')
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file' })
@@ -3923,7 +3923,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.md'), 'node fs rule')
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.throwOnStat.add(join(root, 'AGENTS.md'))
@@ -3947,7 +3947,7 @@ describe('workspace context request injection', () => {
     try {
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.throwOnStat.add(join(root, 'AGENTS.md'))
@@ -3975,7 +3975,7 @@ describe('workspace context request injection', () => {
     try {
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.throwOnStat.add(join(cwd, '.git'))
       fs.entries.set(join(root, '.git'), { type: 'directory' })
@@ -4036,7 +4036,7 @@ describe('workspace context request injection', () => {
       await write(join(cwd, 'AGENTS.md'), 'child schema default rule')
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(LocalFileSystem, { cwd: '/' })
+      await ctx.use(LocalFileSystem, { cwd: '/' })
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(cwd)
 
@@ -4059,7 +4059,7 @@ describe('workspace context request injection', () => {
       await write(join(root, 'AGENTS.local.md'), 'local rule')
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
-      await ctx.plugin(LocalFileSystem, { cwd: '/' })
+      await ctx.use(LocalFileSystem, { cwd: '/' })
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
 
@@ -4308,19 +4308,19 @@ describe('dynamic nested workspace context injection', () => {
         toolCallResponse('read-after-abort', 'read', { file_path: join('pkg', 'deep', 'file.txt') }),
         textResponse('done'),
       ])
-      await ctx.plugin(LlmRuntime)
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(AgentRegistry)
-      await ctx.plugin(LocalFileSystem, { cwd: '/' })
-      await ctx.plugin(ToolFs)
+      await ctx.use(LlmRuntime)
+      await ctx.use(SessionStore)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(AgentRegistry)
+      await ctx.use(LocalFileSystem, { cwd: '/' })
+      await ctx.use(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
-      await ctx.plugin(AgentLoop, {})
+      await ctx.use(AgentLoop, {})
       ctx.llm.registerAdapter(['mock'], adapter)
       const agent = await createTestAgent(ctx, brandString<SessionId>('workspace-context-abort'), { provider: 'mock', model: 'mock' }, { cwd: root })
       ctx.tools.register(defineContentToolFixture({
@@ -4393,7 +4393,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'nested' })
@@ -4433,7 +4433,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'nested' })
@@ -4707,19 +4707,19 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       const instructionPath = join(root, 'pkg/AGENTS.md')
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(instructionPath, { type: 'file', content: 'nested package rule' })
       fs.omitSizes.add(instructionPath)
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
-      await ctx.plugin(ToolFs)
+      await ctx.use(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4751,18 +4751,18 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       const instructionPath = join(root, 'pkg/AGENTS.md')
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(instructionPath, { type: 'file', content: 'same package rule', version: brandString<FsVersion>('revision-1') })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
-      await ctx.plugin(ToolFs)
+      await ctx.use(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -4802,18 +4802,18 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       const instructionPath = join(root, 'pkg/AGENTS.md')
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(instructionPath, { type: 'file', content: 'shared path, separate sessions' })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
-      await ctx.plugin(ToolFs)
+      await ctx.use(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
 
@@ -4968,7 +4968,7 @@ describe('dynamic nested workspace context injection', () => {
       const ctx = new Context()
       provideWorkingDirectoryFixture(ctx)
       try {
-        await ctx.plugin(RecordingFileSystem)
+        await ctx.use(RecordingFileSystem)
         const fs = ctx.fs as RecordingFileSystem
         fs.entries.set(join(root, '.git'), { type: 'directory' })
         fs.entries.set(join(root, 'pkg/CLAUDE.md'), { type: 'file', content: 'nested rule' })
@@ -5042,7 +5042,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'repo rule' })
@@ -5091,7 +5091,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.throwOnStat.add(join(root, 'pkg/AGENTS.md'))
@@ -5134,7 +5134,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'AGENTS.md'), { type: 'file', content: 'shared rule' })
@@ -5382,17 +5382,17 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'provider package rule' })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
-      await ctx.plugin(ToolFs)
+      await ctx.use(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -5790,18 +5790,18 @@ describe('dynamic nested workspace context injection', () => {
     provideWorkingDirectoryFixture(ctx)
     try {
       const nested = join(root, 'pkg/AGENTS.md')
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(nested, { type: 'file', content: 'nested package rule' })
       fs.entries.set(join(root, 'pkg/deep/file.txt'), { type: 'file', content: 'hello' })
       fs.throwOnRead.add(nested)
-      await ctx.plugin(ToolFs)
+      await ctx.use(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
@@ -5941,13 +5941,13 @@ describe('dynamic nested workspace context injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(LocalFileSystem, { cwd: '/' })
-      await ctx.plugin(ToolFs)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(LocalFileSystem, { cwd: '/' })
+      await ctx.use(ToolFs)
       let shouldBlock = true
       ctx.on('tools/post-execute', async (_exec, _result, next) => {
         const downstream = await next()
@@ -5999,13 +5999,13 @@ describe('dynamic nested workspace context injection', () => {
       await mkdir(join(root, '.git'), { recursive: true })
       await write(join(root, 'pkg/AGENTS.md'), 'nested package rule')
       await write(join(root, 'pkg/deep/file.txt'), 'hello')
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(LocalFileSystem, { cwd: '/' })
-      await ctx.plugin(ToolFs)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(LocalFileSystem, { cwd: '/' })
+      await ctx.use(ToolFs)
       ctx.tools.register(defineContentToolFixture({
         name: 'composite-read',
         description: 'read through a nested dispatch',
@@ -6056,7 +6056,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const fs = ctx.fs as RecordingFileSystem
@@ -6126,7 +6126,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'nested package rule' })
@@ -6160,7 +6160,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const fs = ctx.fs as RecordingFileSystem
       const agent = await stubAgent('/')
@@ -6210,7 +6210,7 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const fs = ctx.fs as RecordingFileSystem
       const root = resolve('/')
@@ -6272,18 +6272,18 @@ describe('dynamic nested workspace context injection', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(SystemPrompt)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       const instructionPath = join(root, 'pkg/AGENTS.md')
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(instructionPath, { type: 'file', content: 'x'.repeat(1000) })
       fs.entries.set(join(root, 'pkg/file.txt'), { type: 'file', content: 'hello' })
-      await ctx.plugin(ToolFs)
+      await ctx.use(ToolFs)
       pinHarnessHome(home)
       await mountAgentInstructionsPlugin(ctx, { maxBytes: 20 })
       const agent = await stubAgent(root)
@@ -6414,7 +6414,7 @@ describe('workspace context inbox synchronization', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'pkg/AGENTS.md'), { type: 'file', content: 'tiny-budget rule' })
@@ -6495,7 +6495,7 @@ describe('workspace context inbox synchronization', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'a/AGENTS.md'), { type: 'file', content: 'restored A' })
@@ -6538,7 +6538,7 @@ describe('workspace context inbox synchronization', () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
     try {
-      await ctx.plugin(RecordingFileSystem)
+      await ctx.use(RecordingFileSystem)
       const fs = ctx.fs as RecordingFileSystem
       fs.entries.set(join(root, '.git'), { type: 'directory' })
       fs.entries.set(join(root, 'a/AGENTS.md'), { type: 'file', content: 'scope A' })

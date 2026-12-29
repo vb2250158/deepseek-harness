@@ -67,11 +67,12 @@ describe('shared user-row presentation', () => {
     }
     const facts = { sessionLabels: ['Session'], skillNames: ['Skill'] }
     const origins: UserRowOrigin[] = [
-      { kind: 'submission', submission: { requestId: 'request-1' as SessionRequestId, placement: 'transcript',
+      { kind: 'submission', pending: false, batchStart: false, submission: { requestId: 'request-1' as SessionRequestId, placement: 'queued',
         time: 7_000, text: content.text, attachments: [] } },
-      { kind: 'submission', submission: { requestId: 'request-2' as SessionRequestId, placement: 'steering',
+      { kind: 'submission', pending: true, batchStart: false, submission: { requestId: 'request-2' as SessionRequestId, placement: 'steering',
         time: 7_000, text: content.text, attachments: [] } },
       { kind: 'pending-steering' },
+      { kind: 'admitting', batchStart: true },
       { kind: 'durable', node },
       { kind: 'durable', node: { ...node, kind: 'steering', data: { ...node.data, kind: 'steering',
         messageId: brandString<MessageId>('steering-1') } } },

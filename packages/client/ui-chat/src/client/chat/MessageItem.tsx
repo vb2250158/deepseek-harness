@@ -1,11 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { InjectFace, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UserTextFacts } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  DisclosureRow, IconBranchOutlineRegular, IconWarningOutlineRegular, IconWifiOffOutlineRegular, IconWifiOutlineRegular,
-  InspectButton, JsonBlock, StateDot,
+  DisclosureRow, IconBranchOutlineRegular, IconChevronDownOutlineRegular, IconWarningOutlineRegular,
+  IconWifiOffOutlineRegular, IconWifiOutlineRegular, InspectButton, JsonBlock, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput, UserRowOrigin,
@@ -14,6 +14,7 @@ import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract
 import { CommandStatusRow } from './CommandStatusRow.tsx'
 import { CompactionItem, type CompactionRowInjected } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
+import { failureCopy } from './failure-copy.ts'
 import a11yCss from './accessibility.module.css'
 import css from './MessageItem.module.css'
 
@@ -50,18 +51,6 @@ function retrySeconds(milliseconds: number): number {
 interface RetryCountdown {
   deadline: number
   seconds: number
-}
-
-function failureMessage(
-  message: string,
-  code: unknown,
-  t: ChatViewSlotProps['t'],
-): string {
-  if (code === 'ACCOUNT_SIGNED_OUT') return t('message.failure.accountSignedOut')
-  if (code === 'INTERRUPTED') return t('message.failure.interrupted')
-  if (code === 'ACCOUNT_SIGN_IN_REQUIRED') return t('message.failure.accountSignInRequired')
-  if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return t('message.failure.quota')
-  return code === 'AUTH' ? t('message.failure.auth') : message
 }
 
 /** The retry glyph: an empty model answer is a warning; other failures read as connection trouble. */
@@ -130,6 +119,8 @@ function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }:
   const status = t('message.retry.status', { label, retry: node.retry, maximum, seconds })
   const title = t('message.retry.title', { label, retry: node.retry, maximum })
   const remaining = t('message.retry.countdown', { seconds })
+  // The chain may still recover on its own, so the row names the cause without a next step.
+  const failure = failureCopy(node.failure.code, node.failure.message, t)
   return (
     <div className={grouped ? css.retryBesideGroups : undefined} data-retry-row data-inspect-scope
       data-active={retrying || undefined} data-failed={failed || undefined}>
@@ -148,8 +139,9 @@ function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }:
           </div>
           <div>
             <span className={css.retryDetailLabel}>{t('message.retry.failure')}</span>
-            {failureMessage(node.failure.message, node.failure.code, t)}
+            {failure.cause}
           </div>
+          {failure.diagnostic !== undefined && <div className={css.failureDiagnostic}>{failure.diagnostic}</div>}
         </div>
         {inspect !== undefined && <InspectButton label={t('message.retry.inspect')} onClick={inspect} />}
       </DisclosureRow>
@@ -162,14 +154,28 @@ function TurnErrorItem({ node, t }: {
   node: TurnErrorNode
   t: ChatViewSlotProps['t']
 }) {
+  const [open, setOpen] = useState(false)
+  const diagnosticId = useId()
+  const failure = failureCopy(node.code, node.message, t)
   return (
     <div className={css.turnErrorRow} role="status">
       <StateDot state="error" className={css.turnErrorDot} />
       <div className={css.turnErrorCopy}>
         <span className={css.turnErrorTitle}>{node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED' ? t('message.taskStopped') : t('message.turnError')}</span>
-        <span className={css.turnErrorMessage}>{failureMessage(node.message, node.code, t)}</span>
+        <span className={css.turnErrorMessage}>{failure.message}</span>
+        {failure.diagnostic !== undefined && (
+          <>
+            <button type="button" className={css.failureToggle} aria-expanded={open} aria-controls={diagnosticId}
+              onClick={() => { setOpen(value => !value) }}>
+              {t('message.failureDetails')}<IconChevronDownOutlineRegular size={12} aria-hidden="true" />
+            </button>
+            <div id={diagnosticId} className={css.failureDiagnostic} hidden={!open}>
+              {node.code !== undefined && <div>{node.code}</div>}
+              {failure.diagnostic}
+            </div>
+          </>
+        )}
       </div>
-      {node.code !== undefined && node.code !== 'INTERRUPTED' && <code className={css.turnErrorCode}>{node.code}</code>}
     </div>
   )
 }
@@ -217,15 +223,22 @@ function PreparedUserRow({ origin, content, loadImage, renderFactorySlot,
   })
 }
 
+type InboxRowProps = Pick<UserContentInput, 'loadImage'> & PropsRenderFactories & Pick<ChatViewSlotProps, 't'> & {
+  /** The live Inbox position can change while a local echo retains its original prompt mode. */
+  pending: boolean
+  batchStart?: boolean
+}
+
 /**
- * Render a Host-pending steering input through the shared user-row presentation.
- * @param props - pending content, authorized image loader, and Factory seat.
- * @returns the pending steering row.
+ * Render a Host-projected Inbox item through the shared user row.
+ * @param props - projected content, Inbox position, authorized image loader, and Factory seat.
+ * @returns the pending or admitting row.
  */
-export function PendingSteeringBubble({ content, loadImage, renderFactorySlot }: {
+export function PendingSteeringBubble({ content, loadImage, renderFactorySlot, pending, batchStart = false }: {
   content: readonly unknown[]
-} & Pick<UserContentInput, 'loadImage'> & PropsRenderFactories & Pick<ChatViewSlotProps, 't'>): ReactNode {
-  return <PreparedUserRow origin={{ kind: 'pending-steering' }} content={content}
+} & InboxRowProps): ReactNode {
+  const origin: UserRowOrigin = pending ? { kind: 'pending-steering' } : { kind: 'admitting', batchStart }
+  return <PreparedUserRow origin={origin} content={content}
     renderFactorySlot={renderFactorySlot} loadImage={loadImage} />
 }
 
@@ -234,9 +247,9 @@ export function PendingSteeringBubble({ content, loadImage, renderFactorySlot }:
  * @param props - pending submission, authorized image loader, and Factory seat.
  * @returns the local echo until its durable occurrence renders.
  */
-export function PendingSubmissionBubble({ submission, loadImage, renderFactorySlot }: {
+export function PendingSubmissionBubble({ submission, loadImage, renderFactorySlot, pending, batchStart = false }: {
   submission: PendingSubmission
-} & Pick<UserContentInput, 'loadImage'> & PropsRenderFactories & Pick<ChatViewSlotProps, 't'>): ReactNode {
+} & InboxRowProps): ReactNode {
   const content = useMemo(
     () => (submission.text === '' ? [] : [{ type: 'text', text: submission.text }]),
     [submission.text],
@@ -257,7 +270,7 @@ export function PendingSubmissionBubble({ submission, loadImage, renderFactorySl
       : { type: 'file', file: attachment.value }),
     [submission.attachments],
   )
-  return <PreparedUserRow origin={{ kind: 'submission', submission }} content={content}
+  return <PreparedUserRow origin={{ kind: 'submission', submission, pending, batchStart }} content={content}
     previewAttachments={previewAttachments} renderFactorySlot={renderFactorySlot} loadImage={loadImage} />
 }
 

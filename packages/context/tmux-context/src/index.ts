@@ -215,7 +215,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const ready = () => projectionReady
     const tmuxContextProjectionHandle = await (ctx.get('agentPreStepTiming')?.run({ agent, turn, step },
       { plugin: '@deepseek-ai/dsh-tmux-context', operation: 'projection-ready' }, ready) ?? ready())
-    ctx.fiber.assertActive()
+    ctx.fiber.assertLive()
     const decision = await next()
     const work = async (): Promise<PreStepDecision> => {
       if (decision.kind === 'reject' || signal.aborted || step !== 1) return decision

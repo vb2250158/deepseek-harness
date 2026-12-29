@@ -23,7 +23,7 @@ try {
       writeFileSync(join(dir, 'locale', `${language}.json`), JSON.stringify({ meta: { title: `${name} ${language}` } }))
     }
   }
-  await context.plugin(PluginPackages)
+  await context.use(PluginPackages)
   const base = pathToFileURL(join(root, 'entry.mjs')).href
   const read = mode === 'direct' ? readPluginMeta : (name: string, parent: string) => context.pluginPackages.metaOf(name, parent)
   global.gc?.()

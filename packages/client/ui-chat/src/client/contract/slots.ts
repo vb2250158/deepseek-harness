@@ -1,10 +1,9 @@
 /** Chat-owned Slot declarations and composed component props. */
 import type { RefObject } from 'react'
-import type { MessageId } from '@deepseek-ai/dsh-llm/types'
+import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
-import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type {
   CommandNode, CompactionSummaryNode, ConversationLocationDataStore, ConversationTurnDataMap,
   TextInteractionGesture, TextInteractionSurface,
@@ -291,8 +290,15 @@ export interface UserContentInput extends Pick<ChatNodeOwnerProps, 'loadImage'>,
 /** Display origin without inventing a durable node for an uncommitted input. */
 export type UserRowOrigin =
   | { readonly kind: 'durable'; readonly node: ChatNode<'user' | 'steering'> }
-  | { readonly kind: 'submission'; readonly submission: PendingSubmission }
+  | {
+    readonly kind: 'submission'
+    readonly submission: PendingSubmission
+    /** True only while the Inbox lists this local echo in steering. */
+    readonly pending: boolean
+    readonly batchStart: boolean
+  }
   | { readonly kind: 'pending-steering' }
+  | { readonly kind: 'admitting'; readonly batchStart: boolean }
 
 /** Prepared user contents and their actual admission state for every message row. */
 export interface UserRowInput extends UserContentInput {
@@ -393,7 +399,8 @@ export type ChatFlowDataInjected = Pick<ChatViewInjected, 'keyedHooks'> & {
 export interface ChatFlowOwnerProps extends Pick<ChatNodeOwnerProps,
   'cwd' | 'openFile' | 'inspectCall' | 'inspectRequest' | 'forkAt' | 'loadImage'> {
   readonly entries: readonly RenderEntry[]
-  readonly pendingInputs: readonly (PendingSubmission | InboxState['next-step'][number])[]
+  readonly admittingInputs: readonly (PendingSubmission | UserMessage)[]
+  readonly pendingInputs: readonly (PendingSubmission | UserMessage)[]
   readonly lastInputTurn: number | undefined
   readonly deferCollapse: boolean
 }

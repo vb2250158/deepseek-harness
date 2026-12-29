@@ -41,7 +41,7 @@ export interface ClientBootOptions {
 }
 
 /**
- * Compose the client: `ctx.plugin(Loader)`, `loader.internal = modules`, one
+ * Compose the client: `ctx.use(Loader)`, `loader.internal = modules`, one
  * `loader.create({ name })` per manifest row, `loader.await()`, then
  * {@link assertEntriesActive}. A row whose module cannot be imported is marked
  * failed; the Loader logs its import error, the module system records it, and
@@ -61,7 +61,7 @@ export async function bootClient(options: ClientBootOptions): Promise<void> {
   let loader: Context['loader'] | undefined
   let stopStatus: (() => void) | undefined
   try {
-    await ctx.plugin(Loader)
+    await ctx.use(Loader)
     loader = ctx.loader
     loader.internal = options.modules as never
 

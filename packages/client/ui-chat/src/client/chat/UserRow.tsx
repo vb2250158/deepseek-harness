@@ -35,14 +35,17 @@ export function UserRowBody({ origin, content, loadImage, facts, interactive, el
 UserRowBodyProps): ReactNode {
   const node = origin.kind === 'durable' ? origin.node : undefined
   const submission = origin.kind === 'submission' ? origin.submission : undefined
-  const pending = origin.kind === 'pending-steering' || submission?.placement === 'steering'
+  const pending = origin.kind === 'pending-steering' || (origin.kind === 'submission' && origin.pending)
+  const batchStart = (origin.kind === 'admitting' || origin.kind === 'submission') && origin.batchStart
   const time = node?.data.time ?? submission?.time
   const extraActions = node?.kind === 'user' && node.data.messageId !== undefined
     ? renderSlot('conversation.chat.user-actions', { messageId: node.data.messageId }) : null
   return (
     <div className={css.userRow}
       data-pending-steering={pending || undefined}
-      data-submission-echo={submission === undefined ? undefined : true}>
+      data-inbox-admitting={origin.kind === 'admitting' || undefined}
+      data-submission-echo={submission === undefined ? undefined : true}
+      data-chat-steering-batch={batchStart ? 'start' : undefined}>
       {node?.kind === 'user'
         ? renderSlotChain('conversation.chat.user.before', { source: node.data.source, kind: node.kind }, { fallback: null })
         : null}

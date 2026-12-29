@@ -39,10 +39,10 @@ describe('Session inspection', () => {
   it.each(['attached', 'stored'] as const)('reads the %s prefix without activating or repairing an Agent', async (mode) => {
     const ctx = new Context()
     try {
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(MemorySessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(AgentRegistry)
+      await ctx.use(SessionStore)
+      await ctx.use(MemorySessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(AgentRegistry)
       const id = SessionId(`inspect-${mode}`)
       const meta = { version: SESSION_FORMAT_VERSION, id, isSeeded: false, cwd: '/project', createdAt: 1 } satisfies SessionHeader
       const events = [{ type: 'turn/start' as const, seq: SessionSeq(0), time: 2, data: { turn: 1 } }]

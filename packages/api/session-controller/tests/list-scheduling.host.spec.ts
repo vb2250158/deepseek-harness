@@ -52,11 +52,11 @@ function betweenRows(action: () => void): void {
 async function harness(rows: readonly Row[], summaryMs = 8, workSliceMs = 8) {
   const ctx = new Context()
   contexts.add(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(RemoteAccessService)
+  await ctx.use(SessionStore)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AgentRegistry)
+  await ctx.use(RemoteAccessService)
   ctx.provide('attachments', { imageLimits: TEST_IMAGE_LIMITS } as never)
   const list = new ApiSessionList(ctx, workSliceMs, pagePolicy.listPageSize, 100)
   await list.initialize()
@@ -115,7 +115,7 @@ async function harness(rows: readonly Row[], summaryMs = 8, workSliceMs = 8) {
     }
     constructor(sourceCtx: Context) { super(sourceCtx, 'sessionQuery') }
   }
-  let source = await ctx.plugin(ListingSource)
+  let source = await ctx.use(ListingSource)
   vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache').mockImplementation((header) => {
     recordSummary('cold', header.id)
     return { asOfSeq: -1, values: { sessionListMetadata: { blank: false, lastPromptAt: null } }, meta: {} }
@@ -129,7 +129,7 @@ async function harness(rows: readonly Row[], summaryMs = 8, workSliceMs = 8) {
   vi.spyOn(performance, 'now').mockImplementation(() => clock.now)
   const replaceSource = async (): Promise<void> => {
     await source.dispose()
-    source = await ctx.plugin(ListingSource)
+    source = await ctx.use(ListingSource)
   }
   return { ctx, list, listSessions, trace, observer, attach, agents, detach, clock, replaceSource }
 }
@@ -169,7 +169,7 @@ describe('Session-list pages', () => {
     class Persistence extends Service {
       constructor(ctx: Context) { super(ctx, 'sessionPersistence') }
     }
-    const binding = await h.ctx.plugin(Persistence)
+    const binding = await h.ctx.use(Persistence)
     await expect(h.list.page({ cursor: before.nextCursor! }, policy)).rejects.toThrow('cursor expired or invalid')
     const during = await h.list.page({ paged: true }, policy)
     await binding.dispose()

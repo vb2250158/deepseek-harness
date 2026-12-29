@@ -87,9 +87,10 @@ function normalizeReleasedV0Event(
   sessionId: string,
   state: LegacyNormalizationState,
 ): SessionFormatEvent {
-  const named = normalizeLegacyCompactionType(normalizeLegacyConfiguration(event))
+  const named = normalizeLegacyCompactionType(event)
   assertSupportedLegacyType(named, sessionId)
-  const start = normalizeLegacyTurnStart(named, sessionId)
+  const permission = normalizeLegacyPermissionPreset(named)
+  const start = normalizeLegacyTurnStart(permission, sessionId)
   const end = normalizeLegacyTurnEnd(start, sessionId)
   const header = normalizeLegacyRequestHeader(end, sessionId)
   const steering = normalizeLegacySteering(header, sessionId)
@@ -97,25 +98,25 @@ function normalizeReleasedV0Event(
   const compaction = normalizeLegacyCompaction(retry, sessionId, state)
   const message = normalizeLegacyMessage(compaction, sessionId, state.messageIds)
   if (message.type !== 'assistant/chunk') assertReleasedEventPayload(message, 0)
+  if (message.type === 'subagent/descriptor') return upgradeValidatedDescriptor(message)
   const messageId = eventMessageId(message)
   if (messageId !== undefined) state.messageIds.set(message.seq, messageId)
   return message
 }
 
-function normalizeLegacyConfiguration(event: SessionFormatEvent): SessionFormatEvent {
-  if (event.type !== 'permission/preset' && event.type !== 'subagent/descriptor') return event
+function upgradeValidatedDescriptor(event: SessionFormatEvent): SessionFormatEvent {
   const data = releasedV0Record(event.data, `${event.type} ${event.seq} data`)
-  if (event.type === 'permission/preset' && data['origin'] === 'default') {
-    assertReleasedV0Keys(data, ['preset', 'origin'], [], `${event.type} ${event.seq} data`)
-    return { ...event, data: { preset: data['preset'] as SessionFormatJsonValue } }
+  if (data['version'] !== 2) return event
+  const next = { ...event, data: { ...data, version: 3 } }
+  try {
+    assertReleasedEventPayload(next, 0)
+  } catch (error) {
+    // Valid v2 records can have empty strings or a partial model route. Keep them readable
+    // without turning them into a resumable v3 child with invented defaults.
+    if (error instanceof SessionFormatError) return event
+    throw error
   }
-  if (event.type === 'subagent/descriptor' && data['version'] === 2) {
-    assertReleasedV0Keys(data, ['version', 'mode', 'provider'],
-      ['label', 'agentProvider', 'agentModel', 'persona', 'toolFilter'], `${event.type} ${event.seq} data`)
-    // Descriptor v3 adds only optional reasoning effort; an absent choice stays absent.
-    return { ...event, data: { ...data, version: 3 } }
-  }
-  return event
+  return next
 }
 
 function normalizeLegacyCompactionType(event: SessionFormatEvent): SessionFormatEvent {
@@ -274,6 +275,18 @@ function normalizeLegacySteering(event: SessionFormatEvent, sessionId: string): 
       role: 'user',
     },
   }
+}
+
+/** Only 0.1.1-rc.1 recorded how the preset was chosen. The preset and both enforcement events survive. */
+function normalizeLegacyPermissionPreset(event: SessionFormatEvent): SessionFormatEvent {
+  if (event.type !== 'permission/preset') return event
+  const data = releasedV0Record(event.data, `permission/preset ${event.seq} data`)
+  if (!Object.hasOwn(data, 'origin')) return event
+  const { origin, ...current } = data
+  if (origin !== 'default' && origin !== 'selection' && origin !== 'inferred') {
+    throw new SessionFormatError(`permission/preset ${event.seq} origin must be default, selection or inferred`)
+  }
+  return { ...event, data: current }
 }
 
 function normalizeLegacyTurnStart(event: SessionFormatEvent, sessionId: string): SessionFormatEvent {

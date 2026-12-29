@@ -405,10 +405,24 @@ describe('released event and payload inventory', () => {
     { version: 1, provider: 'p', label: '', agentProvider: 'p', persona: 'x', toolFilter: { allow: ['read'] } },
     { version: 2, mode: 'one-shot', provider: 'p', label: 'child' },
     { version: 2, mode: 'continuable', provider: 'p', label: 'child', agentProvider: 'p', agentModel: 'm' },
-    { version: 2, mode: 'continuable', provider: 'p', label: '', agentModel: 'm', toolFilter: { deny: [''] } },
     { version: 3, mode: 'continuable', provider: 'p', label: 'child', agentReasoningEffort: 'high' },
-  ])('migrates format v0 subagent descriptor %j unchanged', (data) => {
-    expect(restoreV0ToV1(v0Header, [descriptor(data)]).events).toEqual([descriptor(data)])
+  ])('keeps format v0 descriptor %j fields and promotes compatible version 2 records', (data) => {
+    const event = descriptor(data)
+    const original = structuredClone(event)
+    const migrated = data.version === 2 ? { ...data, version: 3 } : data
+    expect(restoreV0ToV1(v0Header, [event]).events).toEqual([descriptor(migrated)])
+    expect(event).toEqual(original)
+  })
+
+  it.each([
+    { version: 2, mode: 'continuable', provider: 'p', label: '', agentModel: 'm', toolFilter: { deny: [''] } },
+    { version: 2, mode: 'continuable', provider: 'p', label: 'child', agentProvider: 'custom' },
+    { version: 2, mode: 'continuable', provider: 'p', label: 'child', agentModel: 'm' },
+  ])('keeps a readable v2 descriptor %j when v3 would require changing its fields', (data) => {
+    const event = descriptor(data)
+    const original = structuredClone(event)
+    expect(restoreV0ToV1(v0Header, [event]).events).toEqual([original])
+    expect(event).toEqual(original)
   })
 
   it.each([

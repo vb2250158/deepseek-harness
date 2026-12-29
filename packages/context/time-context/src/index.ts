@@ -187,7 +187,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const ready = () => projectionReady
     const timeContextProjectionHandle = await (ctx.get('agentPreStepTiming')?.run({ agent, turn, step },
       { plugin: '@deepseek-ai/dsh-time-context', operation: 'projection-ready' }, ready) ?? ready())
-    ctx.fiber.assertActive()
+    ctx.fiber.assertLive()
     const decision = await next()
     const work = (): PreStepDecision => {
       if (decision.kind === 'reject' || signal.aborted) return decision

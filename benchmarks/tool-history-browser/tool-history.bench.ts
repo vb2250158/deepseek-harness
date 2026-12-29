@@ -51,7 +51,7 @@ it('paints a complete tool-heavy chat page within two seconds of a trusted click
   if (webSnapshotMode() !== 'replay') throw new Error('browser benchmarks require keyless replay mode')
   const memory = new Context()
   onTestFinished(() => memory.fiber.dispose())
-  await memory.plugin(MemorySessionDataService)
+  await memory.use(MemorySessionDataService)
   const history = await syntheticHistory(memory, OPENING_TOOL_STEPS)
   const samples: number[] = []
   for (let sample = 0; sample < COMPLETE_OPEN_SAMPLES; sample++) {
@@ -162,7 +162,7 @@ it('opens and pages a Tool-heavy history within the Cordis allocation budget', a
   const memory = new Context()
   let history: string
   try {
-    await memory.plugin(MemorySessionDataService)
+    await memory.use(MemorySessionDataService)
     history = await syntheticHistory(memory)
   } finally {
     await memory.fiber.dispose()

@@ -64,7 +64,7 @@ describe('profile package metadata service', () => {
     const ctx = new Context()
     contexts.push(ctx)
     const mapping = resolution(join(root, 'profiles'), join(root, 'profiles', 'test'), packageDir, anchor, '1.0.0')
-    await ctx.plugin(PluginPackages, { resolution: mapping })
+    await ctx.use(PluginPackages, { resolution: mapping })
     const parent = pathToFileURL(join(mapping.profileDir!, 'entry.mjs')).href
     const read = vi.spyOn(metadata, 'readPluginMeta')
 
@@ -82,8 +82,8 @@ describe('profile package metadata service', () => {
     const ctx = new Context()
     const other = new Context()
     contexts.push(ctx, other)
-    await ctx.plugin(PluginPackages)
-    await other.plugin(PluginPackages)
+    await ctx.use(PluginPackages)
+    await other.use(PluginPackages)
     const read = vi.spyOn(metadata, 'readPluginMeta').mockReturnValue(undefined)
     const parent = 'file:///fixture/first.mjs'
     expect(ctx.pluginPackages.metaOf('absent', parent)).toBeUndefined()
@@ -110,7 +110,7 @@ describe('profile package metadata service', () => {
     const parentURL = pathToFileURL(join(profileDir, 'caller.mjs')).href
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages, {
+    await ctx.use(PluginPackages, {
       resolution: await createRuntimeResolution({ installAnchor, home: root, profile: loadProfileDirectory('dsh', profileDir, installAnchor) }),
     })
     expect(ctx.pluginPackages.packageOf('metadata-lib', parentURL)).toBeUndefined()
@@ -131,7 +131,7 @@ describe('profile package metadata service', () => {
     file(installAnchor, JSON.stringify({ name: 'installation', version: '1.0.0', dependencies: { 'metadata-lib': '*' } }))
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages, { resolution: await createRuntimeResolution({ installAnchor, home: root }) })
+    await ctx.use(PluginPackages, { resolution: await createRuntimeResolution({ installAnchor, home: root }) })
     const parentURL = pathToFileURL(join(root, 'profiles', 'test', 'caller.cjs')).href
     expect(ctx.pluginPackages.packageOf('metadata-lib', parentURL)).toBeUndefined()
     const packageDir = join(root, 'install', 'node_modules', 'metadata-lib')
@@ -149,7 +149,7 @@ describe('profile package metadata service', () => {
     const packageDir = join(root, 'lib')
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages, {
+    await ctx.use(PluginPackages, {
       resolution: resolution(join(root, 'profiles'), join(root, 'profiles', 'test'), packageDir, pkg(packageDir, '1.0.0'), '1.0.0'),
     })
     await expect(ctx.pluginPackages.refresh()).rejects.toThrow('plugin-packages: the installed runtime resolution cannot be recomputed')
@@ -157,7 +157,7 @@ describe('profile package metadata service', () => {
     // Without an installed resolution Node resolves alone.
     const bare = new Context()
     contexts.push(bare)
-    await bare.plugin(PluginPackages)
+    await bare.use(PluginPackages)
     await expect(bare.pluginPackages.refresh()).rejects.toThrow('plugin-packages: the installed runtime resolution cannot be recomputed')
     expect(bare.pluginPackages.resolution).toBeUndefined()
   })
@@ -174,7 +174,7 @@ describe('profile package metadata service', () => {
     file(join(packageDir, 'locale', 'zh.json'), '{"meta":{"title":"本地插件"}}')
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages)
+    await ctx.use(PluginPackages)
     const parent = pathToFileURL(join(root, 'entry.mjs')).href
     expect(ctx.pluginPackages.metaOf('localized/private', parent)).toEqual({ title: { en: 'Local plugin', zh: '本地插件' } })
     expect(ctx.pluginPackages.metaOf('localized', parent)).toBeUndefined()
@@ -197,7 +197,7 @@ describe('profile package metadata service', () => {
     const ctx = new Context()
     contexts.push(ctx)
     ctx.baseUrl = pathToFileURL(profileDir).href + '/'
-    await ctx.plugin(PluginPackages, {
+    await ctx.use(PluginPackages, {
       resolution: resolution(profilesDir, profileDir, first, firstAnchor, '1.0.0'),
     })
 
@@ -225,7 +225,7 @@ describe('profile package metadata service', () => {
     const parentURL = pathToFileURL(join(root, 'entry.mjs')).href
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages)
+    await ctx.use(PluginPackages)
 
     const first = ctx.pluginPackages.packageOf('@scope/metadata/subpath', parentURL)
     expect(first).toMatchObject({ name: '@scope/metadata', version: undefined, dir: packageDir })
@@ -244,7 +244,7 @@ describe('profile package metadata service', () => {
     file(join(anonymous, 'package.json'), '{}')
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages)
+    await ctx.use(PluginPackages)
     const parentURL = pathToFileURL(join(root, 'entry.mjs')).href
     expect(ctx.pluginPackages.packageOf('missing', parentURL)).toBeUndefined()
     expect(ctx.pluginPackages.packageOf('anonymous', parentURL)).toMatchObject({
@@ -262,7 +262,7 @@ describe('profile package metadata service', () => {
     const missing = join(root, 'missing')
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages, {
+    await ctx.use(PluginPackages, {
       resolution: resolution(profilesDir, profileDir, missing, join(root, 'owner.json'), '1.0.0'),
     })
     expect(ctx.pluginPackages.packageOf(
@@ -301,7 +301,7 @@ describe('profile package metadata service', () => {
     const previous = getEnvironmentData(key)
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages, { resolution: initial })
+    await ctx.use(PluginPackages, { resolution: initial })
 
     const expectSelectedPackage = (dir: string, version: string): void => {
       expect(ctx.pluginPackages.packageOf('metadata-lib', parentURL)).toMatchObject({
@@ -347,7 +347,7 @@ describe('profile package metadata service', () => {
     const previous = getEnvironmentData(key)
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(PluginPackages, { resolution: initial })
+    await ctx.use(PluginPackages, { resolution: initial })
     const initialWorkerData = getEnvironmentData(key) as {
       resolution: RuntimeResolution
     }

@@ -33,10 +33,10 @@ import type { SessionStatsProjection } from '@deepseek-ai/dsh-session-stats/type
 
 async function harness(withStatsPlugin: boolean): Promise<{ ctx: Context; session: Session }> {
   const ctx = new Context()
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  if (withStatsPlugin) await ctx.plugin(SessionStatsPlugin)
+  await ctx.use(SessionStore)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  if (withStatsPlugin) await ctx.use(SessionStatsPlugin)
   return { ctx, session: await createLiveSession(ctx, { id: brandString<SessionId>('counted') }) }
 }
 
@@ -146,7 +146,7 @@ describe('sessionStats projection unit (registry drive)', () => {
     closeStep(session, 1, 1)
     closeStep(session, 1, 2)
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-    await ctx.plugin(SessionStatsPlugin)
+    await ctx.use(SessionStatsPlugin)
     expect(ctx.sessionProjections.getProjections(session).values.sessionStats)
       .toMatchObject({ turns: 1, steps: 2 })
   })
@@ -154,7 +154,7 @@ describe('sessionStats projection unit (registry drive)', () => {
   it('has no sessionStats key without the plugin, and drops it when the plugin unloads (HMR safety)', async () => {
     const { ctx, session } = await harness(false)
     expect('sessionStats' in ctx.sessionProjections.getProjections(session).values).toBe(false)
-    const fiber = await ctx.plugin(SessionStatsPlugin)
+    const fiber = await ctx.use(SessionStatsPlugin)
     session.append('turn/start', { turn: 1 })
     closeStep(session, 1, 1)
     expect(ctx.sessionProjections.getProjections(session).values.sessionStats)
@@ -199,7 +199,7 @@ describe('sessionStats Loader composition', () => {
     const ctx = new Context()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
     try {
-      await ctx.plugin(Loader)
+      await ctx.use(Loader)
       ctx.loader.builtins.include = Include
       ctx.loader.builtins['session-store'] = SessionStore
       ctx.loader.builtins['session-data'] = PersistedSessionDataService

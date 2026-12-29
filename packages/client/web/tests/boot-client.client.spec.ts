@@ -274,7 +274,7 @@ describe('startup activation measurements', () => {
       await expect(bootClient({ ctx, modules, manifest: modules.manifest })).rejects.toThrow(`${REQUIRED_ID} (required): pending`)
       expect(measures.filter(row => row.detail.kind === 'plugin')).toEqual([{ name: 'dsh:startup', detail: { version: 1, kind: 'plugin', stage: 'plugins', plugin: REQUIRED_ID, state: 'pending' } }])
       const count = measures.length
-      await ctx.plugin({ apply: (scope: Context) => { scope.reflect.provide('absent', {}) } })
+      await ctx.use({ apply: (scope: Context) => { scope.reflect.provide('absent', {}) } })
       await ctx.loader.await()
       expect(measures).toHaveLength(count)
     } finally {

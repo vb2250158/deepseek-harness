@@ -3,7 +3,7 @@ import { SessionFormatUnsupportedMigrationError } from '@deepseek-ai/dsh-session
 import {
   sessionFormatV0ToV1,
 } from '../src/index.ts'
-import { restoreV0ToV1 } from '../src/testing/restore.ts'
+import { restoreV0ToV1, restoreV1 } from '../src/testing/restore.ts'
 
 const header = {
   type: 'session',
@@ -19,6 +19,30 @@ function migrate(rows: readonly unknown[]) {
 }
 
 describe('released v0 legacy normalization', () => {
+  it.each(['default', 'selection', 'inferred'])('retains permission settings from the %s origin in 0.1.1-rc.1', (origin) => {
+    const preset = { type: 'permission/preset', seq: 0, time: 1, data: { preset: 'read-only', origin } }
+    const sandbox = { type: 'sandbox/mode', seq: 1, time: 2, data: { mode: 'read-only' } }
+    const policy = { type: 'approval/policy', seq: 2, time: 3, data: { policy: 'ask' } }
+    const { events } = migrate([preset, sandbox, policy])
+    expect(events).toEqual([{ ...preset, data: { preset: 'read-only' } }, sandbox, policy])
+    expect(preset.data).toEqual({ preset: 'read-only', origin })
+  })
+
+  it.each([
+    { preset: 'read-only', origin: 'unknown' },
+    { preset: 'read-only', origin: null },
+    { preset: 'read-only', origin: 'default', extra: true },
+    { origin: 'selection' },
+    { preset: '', origin: 'inferred' },
+  ])('rejects a malformed legacy permission selection %j', (data) => {
+    expect(() => migrate([{ type: 'permission/preset', seq: 0, time: 1, data }])).toThrow(/permission\/preset/)
+  })
+
+  it('keeps the permission payload closed for v1', () => {
+    const event = { type: 'permission/preset', seq: 0, time: 1, data: { preset: 'workspace-write', origin: 'default' } }
+    expect(() => restoreV1({ ...header, version: 1 }, [event])).toThrow(/unexpected member "origin"/)
+  })
+
   it('restores pre-identity user, assistant, and replacement tool-result identities', () => {
     const rows = [
       { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
@@ -297,7 +321,7 @@ describe('released v0 legacy normalization', () => {
 
 
 describe('historical permission and descriptor configuration', () => {
-  it('removes only the known default origin and preserves the effective preset', () => {
+  it('drops the default permission origin and preserves the effective preset', () => {
     const event = { type: 'permission/preset', seq: 0, time: 1,
       data: { preset: 'read-only', origin: 'default' } }
     const original = structuredClone(event)
@@ -326,7 +350,7 @@ describe('historical permission and descriptor configuration', () => {
     const base = { version: 2, mode: 'continuable', provider: 'in-process', label: 'child' }
     for (const data of [
       { ...base, version: 1 }, { ...base, version: 4 },
-      { ...base, agentProvider: 'unpaired' }, { ...base, toolFilter: {} },
+      { ...base, agentProvider: 42 }, { ...base, toolFilter: {} },
       { ...base, agentReasoningEffort: 'high' }, { ...base, extra: true },
       { ...base, mode: 'one-shot', persona: 'unexpected' },
     ]) expect(() => migrate([{ type: 'subagent/descriptor', seq: 0, time: 1, data }])).toThrow()

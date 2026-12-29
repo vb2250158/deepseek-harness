@@ -68,7 +68,7 @@ class SwitchableAccess extends Service {
 async function bench(allows: ((action: string) => boolean) | 'switchable' = () => true) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
-  await ctx.plugin(SlotRegistry).await()
+  await ctx.use(SlotRegistry).await()
   const access = allows === 'switchable' ? new SwitchableAccess(ctx) : undefined
   if (allows !== 'switchable') new StaticRemoteAccess(ctx, allows)
   const locale = new LocaleRuntime(ctx)
@@ -113,7 +113,7 @@ async function bench(allows: ((action: string) => boolean) | 'switchable' = () =
   ctx.provide('modules', { entries: { state: clientSync, retry: retryClient } })
   ctx.provide('layout', { panelInfo, selectPanel, beginNavigation: () => new AbortController().signal,
     toggleSidebar: vi.fn(), openRightbar: vi.fn(), closeRightbar: vi.fn() })
-  await ctx.plugin(settings).await()
+  await ctx.use(settings).await()
   return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, listBundles, listVersions, updateBundle, remote, selectPanel, panelInfo, access, clientSync, retryClient }
 }
 
@@ -132,7 +132,7 @@ describe('ui-plugin-manager browser plugin', () => {
   it('preserves workspace selection when leaving Plugins, closes contributed tab pages, and releases its panel observer', async () => {
     const b = await bench()
     const removeRoot = declare(b.slots)
-    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply }).await()
     const entry = b.slots.entries('main')[0]!
     assert(entry.store && 'create' in entry.store)
     const navigation = entry.store.create() as ReturnType<ReturnType<typeof createNavigationStore>['create']>
@@ -178,7 +178,7 @@ describe('ui-plugin-manager browser plugin', () => {
       currentBundles = [{ ...pkg, version: '2.0.0' }]
       return { ok: true as const, value: { step: 'install' as const, result: { application: 'applied' as const, bundle: pkg.name, version: '2.0.0' } } }
     })
-    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply }).await()
     const entry = b.slots.entries('main')[0]!
     assert(entry.store && 'create' in entry.store)
     const navigation = entry.store.create() as ReturnType<ReturnType<typeof createNavigationStore>['create']>
@@ -201,7 +201,7 @@ describe('ui-plugin-manager browser plugin', () => {
     localStorage.setItem(MINE_SIDEBAR_WIDTH_STORAGE_KEY, JSON.stringify(999))
     const first = await bench()
     declare(first.slots)
-    await first.ctx.plugin({ inject: [...inject], apply }).await()
+    await first.ctx.use({ inject: [...inject], apply }).await()
     const firstEntry = first.slots.entries('main')[0]!
     assert(firstEntry.store && 'create' in firstEntry.store)
     const firstNav = firstEntry.store.create() as ReturnType<ReturnType<typeof createNavigationStore>['create']>
@@ -216,7 +216,7 @@ describe('ui-plugin-manager browser plugin', () => {
     localStorage.setItem(MINE_SIDEBAR_WIDTH_STORAGE_KEY, JSON.stringify('invalid'))
     const second = await bench()
     declare(second.slots)
-    await second.ctx.plugin({ inject: [...inject], apply }).await()
+    await second.ctx.use({ inject: [...inject], apply }).await()
     const secondEntry = second.slots.entries('main')[0]!
     assert(secondEntry.store && 'create' in secondEntry.store)
     const secondNav = secondEntry.store.create() as ReturnType<ReturnType<typeof createNavigationStore>['create']>
@@ -226,7 +226,7 @@ describe('ui-plugin-manager browser plugin', () => {
   it('opens the Plugins list from another panel and resets bundle details without opening installation', async () => {
     const b = await bench()
     declare(b.slots)
-    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply }).await()
     const entry = b.slots.entries('main')[0]!
     assert(entry.store && 'create' in entry.store)
     const navigation = entry.store.create() as ReturnType<ReturnType<typeof createNavigationStore>['create']>
@@ -271,7 +271,7 @@ describe('ui-plugin-manager browser plugin', () => {
   it('uses the module system for client synchronization and retries', async () => {
     const b = await bench()
     declare(b.slots)
-    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply }).await()
     const pageInjected: object = b.slots.entries('main')[0]!.inject!()
     const sync = pageInjected as ClientSyncFace
     expect(sync.hooks.clientSync).toBe(b.clientSync)
@@ -286,7 +286,7 @@ describe('ui-plugin-manager browser plugin', () => {
 
   it('shares refresh failures with the overlay after navigation and releases both registrations across reloads', async () => {
     const b = await bench()
-    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    const fiber = b.ctx.use({ inject: [...inject], apply })
     await fiber.await()
     expect(b.slots.entries('shell.overlay')).toHaveLength(0)
     const removeRoot = declare(b.slots)
@@ -314,7 +314,7 @@ describe('ui-plugin-manager browser plugin', () => {
     await fiber.dispose()
     expect(b.slots.entries('shell.overlay')).toHaveLength(0)
     expect(b.slots.entries('main')).toHaveLength(0)
-    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply }).await()
     const reloadedInjected: object = b.slots.entries('shell.overlay')[0]!.inject!()
     expect((reloadedInjected as PluginRefreshToastFace).hooks.pluginManager).not.toBe(face.hooks.pluginManager)
     expect((reloadedInjected as PluginRefreshToastFace).hooks.pluginManager.getSnapshot().notice).toBeNull()
@@ -327,7 +327,7 @@ describe('ui-plugin-manager browser plugin', () => {
   it('reads the Host again on a later grant after showing the page, and not while access is withdrawn', async () => {
     const b = await bench('switchable')
     declare(b.slots)
-    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply }).await()
     const injected: object = b.slots.entries('main')[0]!.inject!()
     const face = injected as PluginManagerFace
     face.ensure()
@@ -349,7 +349,7 @@ describe('ui-plugin-manager browser plugin', () => {
     const allows = vi.fn(() => false)
     const b = await bench(allows)
     declare(b.slots)
-    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    const fiber = b.ctx.use({ inject: [...inject], apply })
     await fiber.await()
     expect(allows).toHaveBeenCalledWith('pluginManager/listBundles')
     for (const name of ['main', 'shell.overlay', 'sidebar.panellist'] as const) expect(b.slots.entries(name)).toEqual([])
@@ -361,7 +361,7 @@ describe('ui-plugin-manager browser plugin', () => {
   it('registers the sidebar entry and its page, which reads the Host only once rendered and follows Host changes', async () => {
     const b = await bench()
     declare(b.slots)
-    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    const fiber = b.ctx.use({ inject: [...inject], apply })
     await fiber.await()
 
     b.ctx.pluginNavigation.openBundle('dsh-navigation-test')

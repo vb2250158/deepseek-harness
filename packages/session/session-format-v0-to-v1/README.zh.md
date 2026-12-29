@@ -44,7 +44,11 @@ const targetInheritedEventCount = stage.finish(migrationContext)
 
 Alpha 迁移边会拒绝冻结清单之外的所有事件类型，包括带有 `ignorable: true` 标记的未知事件。它也会拒绝意外的 payload 成员。`tool/result.meta` 与嵌套 PTC `arguments` 是显式的不透明 JSON 字段；迁移会原样保留它们，不把其中的数字解释为会话序号。内容块中未知的 `type` 分支、消息来源中未知的 `kind` 分支、assistant 结束原因中未知的 `kind` 分支与 `turn/end` 原因中未知的 `kind` 分支保持 owner-opaque JSON，已知分支则接受结构校验。
 
-有限的历史规范化会把 `steering/message` 转换为 `user/message`、把 `compact/*` 事件重命名为 `compaction/*`、移除 `turn/start.trigger`、转换已停用的 `turn/end` reason、添加当前消息包装层，并为旧消息、retry chain 与压缩（compaction）组补充确定性 id，同时移除已停用且重复的 `request/header.header.messagePrefix`。已停用的 `request/header-delta`、`mode/set` 和 `request/header` fallback reason 会使迁移失败。迁移也会移除 `permission/preset.origin: default` 并保留权限预设，将描述符 v2 转为 v3，且不补填可选推理强度。未知来源、描述符版本和 v2 额外字段仍报错。除此之外，任何事件、引用、来源或 payload 事实都不得改变。
+有限的历史规范化会把 `steering/message` 转换为 `user/message`、把 `compact/*` 事件重命名为 `compaction/*`、移除 `turn/start.trigger`、转换已停用的 `turn/end` reason、添加当前消息包装层，并为旧消息、retry chain 与压缩（compaction）组补充确定性 id，同时移除已停用且重复的 `request/header.header.messagePrefix`。已停用的 `request/header-delta`、`mode/set` 和 `request/header` fallback reason 会使迁移失败。
+
+v0 迁移接受可选的 `permission/preset.origin` 字段。`default` 表示会话默认值，`selection` 表示显式选择，`inferred` 表示根据已记录的沙箱模式和审批策略推断出的选择。v1 事件省略该字段，迁移保留所选预设以及控制执行的沙箱模式和审批策略事件。未知来源或其他意外字段会导致校验失败。格式记录见 [0.1.1-rc.1](../../../docs/persistence-changes/releases/dsh-v0.1.1-rc.1.zh.md) 和 [0.1.1-rc.2](../../../docs/persistence-changes/releases/dsh-v0.1.1-rc.2.zh.md)。
+
+迁移先校验 v2 `subagent/descriptor`。只有原字段不补默认值也满足 v3 要求时，才升级为 v3。含空的必填字符串或缺少模型路由另一项的历史记录保留为 v2，仍可读取，无法作为 v3 子会话恢复。未知的描述符版本或 v2 中的额外字段会导致校验失败。其他事件、引用、来源和载荷内容均保持不变。
 
 -----
 
